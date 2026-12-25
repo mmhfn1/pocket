@@ -196,8 +196,10 @@ def small_file(folder, out):
     """Turns a trainable model folder into the compressed file llama.cpp runs, here and on the mini PC."""
     big = out + ".f16"
     env = {**os.environ, "PYTHONPATH": os.path.join(TOOLS, "llama.cpp", "gguf-py")}
-    subprocess.run([sys.executable, os.path.join(TOOLS, "llama.cpp", "convert_hf_to_gguf.py"), folder, "--outtype", "f16",
-                    "--outfile", big], env=env, check=True, capture_output=True)
+    done = subprocess.run([sys.executable, os.path.join(TOOLS, "llama.cpp", "convert_hf_to_gguf.py"), folder, "--outtype", "f16",
+                           "--outfile", big], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if done.returncode:
+        raise RuntimeError("the converter failed: " + done.stderr[-600:])
     subprocess.run([os.path.join(TOOLS, "cuda", "llama-quantize.exe"), big, out, "Q4_0"], check=True, capture_output=True)
     os.remove(big)
 
