@@ -34,7 +34,7 @@ assert all(len(a & b) < 5 for i, a in enumerate(rounds) for b in rounds[:i]), [l
 
 p = "simple_equations:1:0"  # the answer is 13
 say = lambda n, x=13, done=True: ("so " * n + f"\nAnswer: {x}", 9, n, done)
-pick = lambda *a: [(g.count("so"), b.count("so"), d) for _, g, b, d in mine.choose([p] * len(a), a)]
+pick = lambda *a: [(g.count("so"), b.count("so"), d) for _, g, b, d in mine.choose([p] * len(a), a, mine.flawed([p] * len(a), a)[0])]
 assert pick(say(9), say(3), say(5), say(1, 7)) == [(5, 1, True)]                        # a middling right answer beats a wrong one
 assert pick(say(5), say(1, 7), say(4, 7), say(6, 7), say(20, 7)) == [(5, 4, True), (5, 6, True)]  # the wrong ones nearest in length
 assert pick(say(3), say(4), say(9)) == [(4, 9, True)] and pick(say(3), say(3)) == []    # all right: middling beats rambling, else nothing
@@ -50,6 +50,22 @@ class Fake:  # an engine that answers every simple equation with 13
         return "Answer: 13", 9, 4, True
 
 
+class Hand:  # carries on correctly from wherever it is
+    def ask(self, ids, temperature, seed, room):
+        assert 0 < room < mine.LIMIT
+        return " so\nAnswer: 13", 9, 4, True
+
+
+tok = mine.AutoTokenizer.from_pretrained(mine.BASE)
+mine.live = lambda **k: None
+slip, fine = ("56 + 1218 = 1275\nAnswer: 12", 9, 9, True), ("56 + 1218 = 1274\nAnswer: 12", 9, 9, True)
+false = mine.flawed([p, p, "simple_equations:1:1"], [slip, slip, fine])
+assert false == ({0, 1}, 3)
+(got,) = mine.lessons(Hand(), tok, [p, p], [slip, slip], false[0])  # one lesson a puzzle: same up to the false step, then right
+assert got == (p, "56 + 1218 = 1274\n so\nAnswer: 13", slip[0], True), got
+
+import importlib
+mine = importlib.reload(mine)
 shown = []
 mine.save = lambda name, value: shown.append(json.loads(json.dumps(value)))
 assert len(mine.answer(Fake(), mine.AutoTokenizer.from_pretrained(mine.BASE), [p] * 5, stage="x")) == 5

@@ -17,7 +17,8 @@ from transformers import AutoTokenizer
 
 import report
 from bench import MODES
-from puzzles import TASKS, make, puzzle, right, slips
+from proof import claims, mend, prove
+from puzzles import TASKS, make, puzzle, right
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = os.environ.get("BASE_MODEL", "granite")  # a folder in models/; each base keeps its own history in run/
@@ -124,9 +125,9 @@ class Brain:
         self.close()
         raise OSError("the model server did not start, see server.log")
 
-    def ask(self, ids, temperature, seed):
+    def ask(self, ids, temperature, seed, room=LIMIT):
         gate()
-        body = {"prompt": ids, "n_predict": LIMIT, "temperature": temperature, "seed": seed,
+        body = {"prompt": ids, "n_predict": room, "temperature": temperature, "seed": seed,
                 "samplers": ["top_k", "top_p", "temperature"], "top_k": 64 if temperature else 1, "top_p": 0.95,  # no top_k = 6x slower
                 "cache_prompt": False}
         req = urllib.request.Request(self.url + "/completion", json.dumps(body).encode(), {"Content-Type": "application/json"})
@@ -191,15 +192,55 @@ def small_file(folder, out):
     os.remove(big)
 
 
-def choose(tries, got):
+def flawed(tries, got):
+    """The numbers of the answers whose working has a step that Lean proves false, and how many steps it checked."""
+    steps = [claims(g[0], puzzle(p)[1]["question"]) for p, g in zip(tries, got)]
+    try:
+        sure = prove([c for s in steps for c in s])
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:  # no proof, no verdict; the round goes on without
+        print("Lean could not check this round:", type(e).__name__, str(e)[-200:], flush=True)
+        return set(), 0
+    return {k for k, s in enumerate(steps) if any(not c[1] and sure[c] for c in s)}, sum(map(len, steps))
+
+
+def lessons(brain, tok, tries, got, false):
+    """[(puzzle, corrected answer, the model's own wrong one, whether that finished)], one per puzzle at most. A wrong answer is
+    cut at its first false step, that step is put right, and the model carries on. Only if that leads it to the right answer is
+    it a lesson: the two then differ from exactly the step that went wrong."""
+    picked = {}
+    for k in sorted(false):
+        p, (text, _, _, done) = tries[k], got[k]
+        if p not in picked and not (done and right(p, text)) and (m := mend(text)):
+            picked[p] = (k, m[0])
+    ids = [tok(q, add_special_tokens=False).input_ids for q in prompts(tok, picked)]
+
+    def go(item):
+        (p, (k, start)), q = item
+        text = start
+        for _ in range(4):
+            had = tok(text, add_special_tokens=False).input_ids
+            if len(had) >= LIMIT:
+                return None
+            more, read, wrote, done = brain.ask(q + had, 0, 0, LIMIT - len(had))
+            text += more
+            if not (m := mend(text)):
+                return (p, text, got[k][0], got[k][3]) if done and right(p, text) else None
+            text = m[0]
+        return None
+    live(stage="correcting false steps", total=0, samples=[])
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        return [x for x in pool.map(go, zip(picked.items(), ids)) if x]
+
+
+def choose(tries, got, false=frozenset()):
     """[(puzzle, better answer, worse answer, whether the worse one finished)] to learn from. A right answer beats the wrong
     ones nearest to it in length, so that length itself is not what gets taught: that made answers so short they went wrong.
     When every try was right, a middling answer beats one that rambles. Puzzles never solved teach nothing, nor do right answers
-    whose working has a wrong sum in it: those got there by luck."""
+    whose working has a false step (their numbers are in false): those got there by luck."""
     by, out = {}, []
-    for p, (text, _, wrote, done) in zip(tries, got):
+    for k, (p, (text, _, wrote, done)) in enumerate(zip(tries, got)):
         ok = done and right(p, text)
-        if not (ok and slips(text)[1]):
+        if not (ok and k in false):
             by.setdefault(p, []).append((wrote, text, done, ok))
     for p, all_ in by.items():
         good, bad = sorted(a for a in all_ if a[3]), [a for a in all_ if not a[3]]
@@ -472,11 +513,13 @@ def main(rounds):
         dig = fresh(r["puzzles"], seeds(n)[1], state["levels"], raced + asked)
         tries = [p for p in dig for _ in range(r["tries"])]
         got = answer(brain, tok, tries, r["temperature"], seed=n, stage="practising")
-        best = choose(tries, got)
+        false, checked = flawed(tries, got)
+        best, fixed = choose(tries, got, false), lessons(brain, tok, tries, got, false)
+        best = fixed + [b for b in best if b[0] not in {f[0] for f in fixed}]
         solved = {p for p, *_ in best} | {p for p, (t, _, _, done) in zip(tries, got) if done and right(p, t)}
         old = exam(brain, tok, test + guard, "exam: current champion")
         old, old_guard = old[:len(test)], old[len(test):]
-        rec = {"round": n, "recipe": r, "by": state["by"], "levels": dict(state["levels"]), "solved": len(solved), "pairs": len(best), "dug": len(dig),
+        rec = {"round": n, "recipe": r, "by": state["by"], "levels": dict(state["levels"]), "solved": len(solved), "pairs": len(best), "corrected": len(fixed), "steps_checked": checked, "false_steps": len(false), "dug": len(dig),
                "right": round(share(old), 3), "tokens": round(statistics.mean(m[2] for m in old)), "per_min": round(per_minute(old), 2)}
         won = False
         if len(best) >= 20:
