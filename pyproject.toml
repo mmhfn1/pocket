@@ -1,0 +1,18 @@
+[project]
+name = "pocket-evolution"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["reasoning-gym==0.1.25", "torch==2.16.0+cu132", "transformers==5.27.1", "peft"]
+
+[tool.uv]
+package = false
+# pycosat has no Windows wheel and only builds zebra puzzles, which this project doesn't use
+override-dependencies = ["pycosat ; sys_platform == 'never'"]
+
+[[tool.uv.index]]
+name = "pytorch"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch" }

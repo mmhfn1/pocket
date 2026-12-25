@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+results*.jsonl*
+problems*.json
+models/
+run/
+STOP
+status.html
+mine.log
+tools/
+*.log
+*.tmp
