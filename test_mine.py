@@ -1,0 +1,60 @@
+"""The trainer's decisions, without a model. Run: .venv/Scripts/python test_mine.py"""
+import os, sys
+import mine
+
+good, bad, slow = (True, 2.0, 50), (False, 2.0, 50), (True, 8.0, 300)
+ok = [good] * 100
+yes = lambda old, new, a=ok, b=ok: mine.better(old, new, a, b)[0]
+half, more = [good, bad] * 150, [good] * 200 + [bad] * 100
+assert yes([slow, bad] * 150, [good, bad] * 148 + [good] * 4)     # a touch more right and much quicker: accepted
+assert not yes(half, half)                                        # nothing changed: refused
+assert not yes([slow] * 300, [good] * 297 + [bad] * 3)            # quicker but slightly less right: refused
+assert yes(half, more)                                            # clearly more right: accepted
+assert not yes(half, [slow] * 200 + [bad] * 100)                  # clearly more right, but far slower: refused
+assert not yes(half, more, ok, [good] * 90 + [bad] * 10)          # better at what it practises, forgetting the rest: refused
+
+assert mine.clamp({"lr": 9, "tries": "4", "temperature": float("nan"), "junk": 1}) == {
+    "lr": 1e-3, "tries": 4, "temperature": 0.8, "epochs": 1, "puzzles": 600}
+os.environ["PROPOSER"] = f'"{sys.executable}" -c "print(\'Try {{\\\"tries\\\": 99}} please\')"'
+r, by = mine.propose(mine.START, [])
+assert r == {**mine.START, "tries": 16} and by != "random", (r, by)
+os.environ["PROPOSER"] = "exit 1"
+assert mine.propose(mine.START, [])[1] == "random"  # a broken proposer never stops the run
+
+levels = dict.fromkeys(mine.PRACTICE, 1)
+dig = mine.fresh(60, 11, levels, [])
+asked = [mine.puzzle(p)[1]["question"] for p in dig]
+test = mine.fresh(60, 12, levels, asked)
+assert not {*mine.PRACTICE} & {*mine.GUARD, *mine.UNSEEN} and not {*mine.GUARD} & {*mine.UNSEEN}
+assert len(set(asked)) == 60 and not set(asked) & {mine.puzzle(p)[1]["question"] for p in test}  # exam never seen in training
+
+asks = lambda seed: {mine.puzzle(p)[1]["question"] for p in mine.fresh(420, seed, levels, []) if p.startswith(("knights", "gsm", "calendar"))}
+rounds = [asks(s) for n in (1, 2) for s in mine.seeds(n)]  # each round must bring new puzzles, not the last one's again
+assert all(len(a & b) < 5 for i, a in enumerate(rounds) for b in rounds[:i]), [len(a & b) for i, a in enumerate(rounds) for b in rounds[:i]]
+
+p = "simple_equations:1:0"  # the answer is 13
+say = lambda n, x=13, done=True: ("so " * n + f"\nAnswer: {x}", 9, n, done)
+pick = lambda *a: [(g.count("so"), b.count("so"), d) for _, g, b, d in mine.choose([p] * len(a), a)]
+assert pick(say(9), say(3), say(5), say(1, 7)) == [(5, 1, True)]                        # a middling right answer beats a wrong one
+assert pick(say(5), say(1, 7), say(4, 7), say(6, 7), say(20, 7)) == [(5, 4, True), (5, 6, True)]  # the wrong ones nearest in length
+assert pick(say(3), say(4), say(9)) == [(4, 9, True)] and pick(say(3), say(3)) == []    # all right: middling beats rambling, else nothing
+assert pick(say(3), say(8, done=False)) == [(3, 8, False)] and pick(say(1, 7)) == []    # cut off counts as wrong; never solved is skipped
+
+naps, clock = [], [1000.0]
+mine.time.time = lambda: clock[0]
+mine.time.sleep = lambda s: naps.append(s) or clock.__setitem__(0, clock[0] + s)
+mine.fullscreen = lambda: False
+
+
+def work(temp, steps):
+    mine.gpu_temp = lambda: temp
+    for _ in range(steps):
+        clock[0] += 0.5  # half a second of work between calls
+        mine.rest()
+    return naps[-1]
+
+
+assert work(60, 20) == 0                                   # cool: no napping
+assert 0 < work(74, 20) < work(78, 20) < work(84, 20)      # warmer: longer naps, much longer past 80
+assert work(60, 20) == 0                                   # cool again: full speed at once
+print("ok")

@@ -1,5 +1,6 @@
-"""The non-stop trainer. Each round: dig up fresh puzzles, try each several times, learn from the shortest right
-answer, then sit a fresh exam. The new version replaces the old one only if it is measurably better.
+"""The non-stop trainer. Each round: dig up fresh puzzles, try each several times, learn from pairs of its own
+answers (right against wrong, short against rambling), then sit a fresh exam. The new version replaces the old one only if it
+is measurably more often right, or measurably quicker and no less right.
 
     .venv/Scripts/python mine.py                run until stopped (Ctrl+C, or create a file called STOP)
     .venv/Scripts/python mine.py --rounds 1     run a set number of rounds
@@ -24,13 +25,17 @@ BASE, RUN = os.path.join(HERE, "models", NAME), os.path.join(HERE, "run", NAME)
 RULE, LIMIT = MODES["think"]
 READ, WRITE = 38.0, 15.0  # tokens a second on the mini PC (Qwen3.5 0.8B, first trial); turns token counts into its time
 RANGES = {"lr": (1e-5, 1e-3), "tries": (2, 16), "temperature": (0.3, 1.2), "epochs": (1, 3), "puzzles": (100, 1200)}
-START = {"lr": 1e-4, "tries": 8, "temperature": 0.8, "epochs": 1, "puzzles": 400}
+START = {"lr": 3e-5, "tries": 8, "temperature": 0.8, "epochs": 1, "puzzles": 600}  # best of four in compare.py
 WARM = 70  # degrees where naps begin; they grow with the heat, so the card settles in the mid to high 70s. Its own limit is 83
 VRAM = 0.21  # share of the card training may use: Windows also counts this against the PC's own 28 GB, so more starves other apps
+BETA = 0.1  # how firmly pairs push, from the paper
 EXAM, AT_ONCE, PORT = 500, 48, 8098
 TOOLS = os.path.join(HERE, "tools")
+PRACTICE = (*TASKS, "acre", "binary_alternation", "chain_sum", "decimal_arithmetic", "decimal_chain_sum",
+            "fraction_simplification", "largest_island", "maze", "path_star", "products", "simple_geometry")
+GUARD = ("lcm", "number_format", "power_function", "syllogism")  # never practised, but in every round's exam to catch forgetting
 UNSEEN = ("coin_flip", "gcd", "base_conversion", "letter_counting")  # kinds it never trains on: is it smarter, or just drilled?
-LOCKED = [p["id"] for p in make(20, 1)] + [f"{t}:1:{i}" for t in UNSEEN for i in range(20)]
+LOCKED = [p["id"] for p in make(50, 1)] + [f"{t}:1:{i}" for t in UNSEEN for i in range(50)]
 
 
 # ---------- being gentle ----------
@@ -157,18 +162,21 @@ def small_file(folder, out):
 
 
 def choose(tries, got):
-    """{puzzle: (text, tokens)} to learn from. The shortest right answer is often a lucky guess, so it is used only for
-    puzzles solved at least half the time; harder ones teach their middle-length right answer: be right first, then brief."""
-    found, count = {}, {}
+    """[(puzzle, better answer, worse answer, whether the worse one finished)] to learn from. A right answer beats the wrong
+    ones nearest to it in length, so that length itself is not what gets taught: that made answers so short they went wrong.
+    When every try was right, a middling answer beats one that rambles. Puzzles never solved teach nothing."""
+    by, out = {}, []
     for p, (text, _, wrote, done) in zip(tries, got):
-        count[p] = count.get(p, 0) + 1
-        if done and right(p, text):
-            found.setdefault(p, []).append((wrote, text))
-    out = {}
-    for p, f in found.items():
-        f.sort()
-        wrote, text = f[0] if len(f) >= count[p] / 2 else f[len(f) // 2]
-        out[p] = (text, wrote)
+        by.setdefault(p, []).append((wrote, text, done, done and right(p, text)))
+    for p, all_ in by.items():
+        good, bad = sorted(a for a in all_ if a[3]), [a for a in all_ if not a[3]]
+        if not good:
+            continue
+        best = good[len(good) // 2]
+        if bad:
+            out += [(p, best[1], b[1], b[2]) for b in sorted(bad, key=lambda b: abs(b[0] - best[0]))[:2]]
+        elif good[-1][0] > 1.5 * best[0]:
+            out.append((p, best[1], good[-1][1], True))
     return out
 
 
@@ -187,7 +195,7 @@ def learn(pairs, recipe, seed, addon, out):
 
 
 def train(pairs, recipe, seed, addon, out):
-    """Carries on training the add-on (LoRA) in folder addon with (puzzle id, answer) pairs; saves it in out, plus the whole model in out.whole.
+    """Carries on training the add-on (LoRA) in folder addon with pairs from choose(); saves it in out, plus the whole model in out.whole.
     All learning lives in that one add-on at full precision and is merged into a fresh copy of the base each time, so rounding
     never builds up. Retraining every weight instead would need more memory than the PC can spare."""
     import torch  # here, not at the top: the main process never needs it, and it is a big one to keep loaded
@@ -205,26 +213,38 @@ def train(pairs, recipe, seed, addon, out):
     model.gradient_checkpointing_enable({"use_reentrant": False})  # Qwen3.5's word-by-word layers need over 24 GB without it
     core = model.get_base_model()
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=recipe["lr"], weight_decay=0.0)
-    rows = [(tok(p, add_special_tokens=False).input_ids, tok(a, add_special_tokens=False).input_ids + [tok.eos_token_id])
-            for p, a in zip(prompts(tok, [p for p, _ in pairs]), (a for _, a in pairs))]
-    rng, losses = random.Random(seed), []
+    ids = lambda text: tok(text, add_special_tokens=False).input_ids
+    rows = [(ids(q), ids(good) + [tok.eos_token_id], ids(bad) + [tok.eos_token_id] * done)
+            for q, (_, good, bad, done) in zip(prompts(tok, [p[0] for p in pairs]), pairs)]
+    rows = [x for x in rows if len(x[0]) + max(len(x[1]), len(x[2])) <= 900]  # longer ones would not fit in VRAM's share
+
+    def score(q, *answers):
+        """How likely the model finds each answer to q: the sum of the log chances of its words."""
+        n = max(map(len, answers))
+        x = torch.tensor([q + a + [tok.pad_token_id] * (n - len(a)) for a in answers]).cuda()
+        mask = torch.tensor([[1] * (len(q) + len(a)) + [0] * (n - len(a)) for a in answers]).cuda()
+        rest()
+        with torch.autocast("cuda", torch.bfloat16):
+            h = core.model(input_ids=x, attention_mask=mask, use_cache=False).last_hidden_state[:, len(q) - 1:-1]
+            here = mask[:, len(q):].bool()  # word scores only where the answers are: they are 100,000 wide
+            words = -torch.nn.functional.cross_entropy(
+                core.lm_head(h[here]).float() / getattr(core.config, "logits_scaling", 1), x[:, len(q):][here], reduction="none")
+        return [w.sum() for w in words.split([len(a) for a in answers])]
+
+    with torch.no_grad():
+        before = [float(g - b) for g, b in (score(*row) for row in rows)]
+    order, losses = list(range(len(rows))), []
     for _ in range(recipe["epochs"]):
-        rng.shuffle(rows)
-        for k in range(0, len(rows), 2):
-            rest()
-            part = rows[k:k + 2]
-            n = max(len(p) + len(a) for p, a in part)
-            ids = torch.tensor([p + a + [tok.pad_token_id] * (n - len(p) - len(a)) for p, a in part]).cuda()
-            want = torch.tensor([[-100] * len(p) + a + [-100] * (n - len(p) - len(a)) for p, a in part]).cuda()
-            mask = torch.tensor([[1] * (len(p) + len(a)) + [0] * (n - len(p) - len(a)) for p, a in part]).cuda()
-            with torch.autocast("cuda", torch.bfloat16):
-                h = core.model(input_ids=ids, attention_mask=mask, use_cache=False).last_hidden_state[:, :-1]
-                here = want[:, 1:] != -100  # word scores only where the answer is: Qwen's vocabulary is 248,000 wide
-                loss = torch.nn.functional.cross_entropy(
-                    core.lm_head(h[here]).float() / getattr(core.config, "logits_scaling", 1), want[:, 1:][here])
-            (loss / 4).backward()
+        random.Random(seed).shuffle(order)
+        for k, i in enumerate(order):
+            q, good, bad = rows[i]
+            g, b = score(q, good, bad)
+            # Iterative reasoning preference optimisation (Pang et al. 2024): widen the gap between the better and the worse answer
+            # from where it was at the start of the round, while still practising the better one
+            loss = -torch.nn.functional.logsigmoid(BETA * (g - b - before[i])) - g / len(good)
+            (loss / 8).backward()
             losses.append(loss.item())
-            if k % 8 == 6 or k + 2 >= len(rows):  # one step per 8 answers, read 2 at a time to save memory
+            if k % 8 == 7 or k + 1 == len(order):
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 opt.step()
                 opt.zero_grad(set_to_none=True)
@@ -258,14 +278,18 @@ def share(marks):
     return sum(m[0] for m in marks) / len(marks)
 
 
-def better(old, new, reps=2000):
-    """(accept?, chance the new one really is faster at being right). Same puzzles for both, resampled in pairs."""
-    rng, pairs, wins = random.Random(0), list(zip(old, new)), 0
+def better(old, new, old_guard, new_guard, reps=2000):
+    """(accept?, chance it is more accurate, chance it is right more often per minute). Same puzzles for both, resampled in
+    pairs. One of the two must have surely improved without the other suffering, and kinds it never practises must hold up."""
+    rng, pairs, right_, quick = random.Random(0), list(zip(old + old_guard, new + new_guard)), 0, 0
     for _ in range(reps):
-        s = rng.choices(pairs, k=len(pairs))
-        wins += per_minute([b for _, b in s]) > per_minute([a for a, _ in s])
-    # shortcut: "no less accurate" is a plain comparison, so a true tie is refused half the time; use a margin if it stalls
-    return wins / reps >= 0.95 and share(new) >= share(old), wins / reps
+        a, b = zip(*rng.choices(pairs, k=len(pairs)))
+        right_ += share(b) > share(a)
+        quick += per_minute(b) > per_minute(a)
+    right_, quick = right_ / reps, quick / reps
+    smarter = right_ >= 0.95 and per_minute(new) >= 0.95 * per_minute(old)
+    quicker = quick >= 0.95 and right_ >= 0.7  # "no less right" on points alone let accuracy leak away a little every round
+    return (smarter or quicker) and share(new_guard) >= share(old_guard) - 0.02, right_, quick
 
 
 def check(brain, tok, n):
@@ -304,7 +328,7 @@ def propose(recipe, history):
     """A changed recipe after a plateau, and who suggested it."""
     cmd = os.environ.get("PROPOSER")
     if cmd:
-        ask = ("You tune the training of a small language model that learns from its own shortest correct answers. "
+        ask = ("You tune the training of a small language model that learns from pairs of its own answers, right against wrong and short against long. "
                f"Current recipe: {json.dumps(recipe)}. Allowed ranges: {json.dumps(RANGES)}. Recent rounds: "
                f"{json.dumps(history[-12:])}. It has stopped improving. Reply with only a JSON object giving the new recipe.")
         try:
@@ -318,17 +342,23 @@ def propose(recipe, history):
 
 # ---------- the loop ----------
 
-def fresh(n, seed, levels, avoid):
-    """n new puzzles spread over the tasks. Training uses odd seeds and exams even ones, and no question repeats."""
+def seeds(n):
+    """(exam seed, training seed) for round n. reasoning-gym builds puzzle i from seed + i, so seeds must sit further apart
+    than the 1,000 puzzles each can give, or rounds share puzzles."""
+    return 1_000_000 + 20_000 * n, 1_010_000 + 20_000 * n
+
+
+def fresh(n, seed, levels, avoid, kinds=PRACTICE):
+    """n new puzzles spread over the kinds, no question twice."""
     out, seen, i = [], set(avoid), 0
     while len(out) < n and i < 1000:
-        for t in TASKS:
-            pid = f"{t}:{seed}:{i}:{levels[t]}"
+        for t in kinds:
+            pid = f"{t}:{seed}:{i}" + (f":{levels[t]}" if i % 2 and t in levels else "")  # half at its own level, half at the standard difficulty
             try:
                 q = puzzle(pid)[1]["question"]
             except ValueError:  # reasoning-gym sometimes fails to build a hard Countdown puzzle
                 continue
-            if q not in seen and len(out) < n:
+            if q not in seen and len(out) < n and len(q) < 1000:  # longer ones would not fit the engine's memory
                 seen.add(q)
                 out.append(pid)
         i += 1
@@ -352,7 +382,7 @@ def main(rounds):
     if os.name == "nt":  # no idle sleep while this runs; the screen may still turn off, and nothing changes in Settings
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
     state_file, log = os.path.join(RUN, "state.json"), os.path.join(RUN, "log.jsonl")
-    state = {"round": 0, "champion": "base", "wins": 0, "misses": 0, "recipe": START, "by": "start", "levels": dict.fromkeys(TASKS, 0), "trained": []}
+    state = {"round": 0, "champion": "base", "wins": 0, "misses": 0, "recipe": START, "by": "start", "levels": dict.fromkeys(PRACTICE, 0), "trained": []}
     if os.path.exists(state_file):
         with open(state_file, encoding="utf-8") as f:
             state = json.load(f)
@@ -375,29 +405,34 @@ def main(rounds):
             break
         n, r, t0, Rest.paused = state["round"] + 1, state["recipe"], time.time(), 0
         print(f"round {n}: digging", flush=True)
-        test = fresh(EXAM, 1_000_000 + 2 * n, state["levels"], state["trained"] + raced)
+        test = fresh(EXAM, seeds(n)[0], state["levels"], state["trained"] + raced)
+        guard = fresh(200, seeds(n)[0], {}, raced, GUARD)
         asked = [puzzle(p)[1]["question"] for p in test]
-        dig = fresh(r["puzzles"], 1_000_001 + 2 * n, state["levels"], raced + asked)
+        dig = fresh(r["puzzles"], seeds(n)[1], state["levels"], raced + asked)
         tries = [p for p in dig for _ in range(r["tries"])]
         got = answer(brain, tok, tries, r["temperature"], seed=n)
         best = choose(tries, got)
-        old = exam(brain, tok, test)
-        rec = {"round": n, "recipe": r, "by": state["by"], "levels": dict(state["levels"]), "solved": len(best), "dug": len(dig),
+        solved = {p for p, *_ in best} | {p for p, (t, _, _, done) in zip(tries, got) if done and right(p, t)}
+        old = exam(brain, tok, test + guard)
+        old, old_guard = old[:len(test)], old[len(test):]
+        rec = {"round": n, "recipe": r, "by": state["by"], "levels": dict(state["levels"]), "solved": len(solved), "pairs": len(best), "dug": len(dig),
                "right": round(share(old), 3), "tokens": round(statistics.mean(m[2] for m in old)), "per_min": round(per_minute(old), 2)}
         won = False
         if len(best) >= 20:
-            print(f"round {n}: learning from {len(best)} answers", flush=True)
+            print(f"round {n}: learning from {len(best)} pairs", flush=True)
             brain.close()  # one model on the card at a time
-            loss = learn([(p, a) for p, (a, _) in best.items()], r, n, path(state["champion"]), path(f"round-{n}"))
+            loss = learn(best, r, n, path(state["champion"]), path(f"round-{n}"))
             brain = Brain(path(f"round-{n}.gguf"))
-            new = exam(brain, tok, test)
-            won, chance = better(old, new)
+            new = exam(brain, tok, test + guard)
+            new, new_guard = new[:len(test)], new[len(test):]
+            won, chance_right, chance = better(old, new, old_guard, new_guard)
             rec |= {"loss": round(loss, 3), "new_right": round(share(new), 3), "new_tokens": round(statistics.mean(m[2] for m in new)),
-                    "new_per_min": round(per_minute(new), 2), "chance": round(chance, 3)}
+                    "new_per_min": round(per_minute(new), 2), "chance": round(chance, 3), "chance_right": round(chance_right, 3),
+                    "guard": round(share(old_guard), 3), "new_guard": round(share(new_guard), 3)}
         rec["won"] = won
         if won:
             loser, state["champion"] = state["champion"], f"round-{n}"
-            state["trained"] = (state["trained"] + [puzzle(p)[1]["question"] for p in best])[-20000:]
+            state["trained"] = (state["trained"] + [puzzle(p)[1]["question"] for p in {p for p, *_ in best}])[-20000:]
             state["wins"], state["misses"], state["round"] = state["wins"] + 1, 0, n
             save("state.json", state)  # this line is the swap: a crash before or after it leaves a whole champion
             check(brain, tok, n)
@@ -408,11 +443,13 @@ def main(rounds):
                 brain.close()
                 brain = Brain(path(state["champion"] + ".gguf"))
         if loser != "base":
-            shutil.rmtree(path(loser), ignore_errors=True)
+            if not won:  # past champions' add-ons are kept (0.15 GB each), so an earlier one can be brought back
+                shutil.rmtree(path(loser), ignore_errors=True)
             if os.path.exists(path(loser + ".gguf")):
                 os.remove(path(loser + ".gguf"))
-        for t in TASKS:  # harder once a type is mostly solved, easier if it is hopeless
-            s = share([m for p, m in zip(test, new if won else old) if p.startswith(t + ":")])
+        for t in PRACTICE:  # harder once a type is mostly solved, easier if it is hopeless
+            own = [m for p, m in zip(test, new if won else old) if p.startswith(t + ":") and p.count(":") == 3]
+            s = share(own) if own else 0  # none short enough at this level: go easier
             state["levels"][t] = min(3, max(0, state["levels"][t] + (s > 0.7) - (s < 0.05)))
         if state["misses"] and state["misses"] % 3 == 0:
             state["recipe"], state["by"] = propose(r, history + [rec])
