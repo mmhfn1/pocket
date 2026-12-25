@@ -33,11 +33,24 @@ if "--port" in sys.argv:  # acting as llama-server
 
 import bench
 
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory() as d:  # the race with false steps corrected
+    keep, bench.THINK, bench.OUT = (bench.THINK, bench.OUT), os.path.join(d, "think.jsonl"), os.path.join(d, "out.jsonl")
     os.environ["LLAMA_SERVER"] = f'"{sys.executable.replace(os.sep, "/")}" "{os.path.abspath(__file__).replace(os.sep, "/")}"'
     idle = HTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=idle.serve_forever, daemon=True).start()
     os.environ["NEIGHBOUR"] = f"http://127.0.0.1:{idle.server_port}"
+    was = dict(model="m.gguf", mode="think", cut=False, ms=2000, gen_n=20, err=None, shared=False, mem_mb=1)
+    with open(bench.THINK, "w") as f:
+        for i, text in (("a", "7 * 8 = 54\nAnswer: 54"), ("b", "7 * 8 = 56\nAnswer: 56")):
+            f.write(json.dumps({**was, "id": i, "text": text}) + "\n")
+    for _ in range(2):  # the second time there is nothing left to do
+        bench.lean([os.path.join(d, "m.gguf")], [{"id": "a", "question": "7*8?"}, {"id": "b", "question": "7*8?"}])
+    b, a = [r for r in bench.results(bench.THINK) if r["mode"] == "lean"]
+    assert a["text"] == "7 * 8 = 56\nAnswer: 56" and len(a["fixes"]) == 1 and a["gen_n"] == 24 and 2000 <= a["ms"] < 9000, a
+    assert b["text"] == "7 * 8 = 56\nAnswer: 56" and b["fixes"] == [] and b["ms"] < 2100, b
+    bench.THINK, bench.OUT = keep
+
+with tempfile.TemporaryDirectory() as d:
     models = [os.path.join(d, n) for n in ("good.gguf", "broken.gguf")]
     for m in models:
         open(m, "w").close()

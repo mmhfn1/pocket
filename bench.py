@@ -1,6 +1,7 @@
 """Race small models on the mini PC, on reasoning puzzles.
 
     python bench.py think models/race/*.gguf       # puzzles from problems.json (see puzzles.py); resumes
+    python bench.py lean models/race/*.gguf        # the same reasoning again, with false steps corrected (needs proof.py)
 
 Another model already lives on that machine and has a job to do: it keeps running, and its work goes first.
 """
@@ -108,13 +109,71 @@ def ask(question, mode):
             "gen_n": t["predicted_n"], "gen_ms": t["predicted_ms"], "err": None}
 
 
-def think(models, problems):
+def post(path, body):
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    return get(req, timeout=600)
+
+
+def corrected(question, row, most=8):
+    """The model's reasoning answer with its first false step put right, carried on from there by the model, until no step is
+    false. Every extra second and token is added to what the answer had already cost. Lean confirms the claims later, on the PC."""
+    from proof import mend
+    rule, limit = MODES["think"]
+    t0, prompt, fixes, out = time.time(), None, [], {**row}
+    while len(fixes) < most and (m := mend(out["text"] or "")):
+        if prompt is None:
+            prompt = post("/apply-template", {"messages": [{"role": "user", "content": f"{question}\n\n{rule}"}],
+                                              "chat_template_kwargs": {"enable_thinking": False}})["prompt"]
+        fixes.append(m[1][0])
+        room = limit - len(post("/tokenize", {"content": m[0]})["tokens"])
+        if room <= 0:
+            out.update(text=m[0], cut=True)
+            break
+        more = post("/completion", {"prompt": prompt + m[0], "n_predict": room, "temperature": 0, "top_k": 1, "cache_prompt": False})
+        out.update(text=m[0] + more["content"], cut=more["stop_type"] == "limit", gen_n=out["gen_n"] + more["tokens_predicted"])
+    return {**out, "ms": row["ms"] + 1000 * (time.time() - t0), "fixes": fixes}
+
+
+def lean(models, problems):
+    """Reuses each model's reasoning answers from the race; only those with a false step need the model again."""
+    from proof import mend
+    base, asked = os.environ.get("NEIGHBOUR", "http://127.0.0.1:8087"), {p["id"]: p["question"] for p in problems}
+    for path in models:
+        name = os.path.basename(path)
+        rows = [r for r in results(THINK) if r["model"] == name and r["id"] in asked and not r["err"]]
+        done = {r["id"] for r in rows if r["mode"] == "lean"}
+        todo = [r for r in rows if r["mode"] == "think" and r["id"] not in done]
+        todo.sort(key=lambda r: mend(r["text"] or "") is not None)  # those with nothing to correct cost nothing, so they go first
+        if not todo:
+            continue
+        with serve(path) as pid:
+            if not pid:
+                continue
+            ask("What is 1 + 1?", "direct")
+            for i, row in enumerate(todo, 1):
+                again = mend(row["text"] or "") is not None
+                if again and not wait_quiet(base):
+                    print("mini PC stayed busy or hot for 30 minutes, stopping; run again to resume")
+                    return
+                before = neighbour(base)
+                try:
+                    r = corrected(asked[row["id"]], row)
+                except (OSError, ValueError, KeyError) as e:
+                    print(name, row["id"], "not corrected:", type(e).__name__, flush=True)
+                    continue
+                r.update(mode="lean", shared=row["shared"] or again and neighbour(base) != before, temp=hottest())
+                with open(THINK, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(r) + "\n")
+                print(f"{name} {i}/{len(todo)} lean {r['ms'] / 1000:.1f}s", flush=True)
+
+
+def think(models, problems, modes=tuple(MODES)):
     """Every puzzle twice per model: answered at once, and after brief thinking. Marked later on the PC."""
     base = os.environ.get("NEIGHBOUR", "http://127.0.0.1:8087")
     done = {(r["model"], r["id"], r["mode"]) for r in results(THINK)}
     for path in models:
         name = os.path.basename(path)
-        todo = [(p, m) for p in problems for m in MODES if (name, p["id"], m) not in done]
+        todo = [(p, m) for p in problems for m in modes if (name, p["id"], m) not in done]
         if not todo:
             continue
         with serve(path) as pid:
@@ -140,10 +199,12 @@ def think(models, problems):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["think"])
+    ap.add_argument("what", choices=["think", "lean"])
     ap.add_argument("models", nargs="*")
+    ap.add_argument("--only", choices=list(MODES), help="think: just this way of answering")
     a = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so a stopped run also stops its model server
     models = [os.path.expanduser(m) for m in a.models]
     with open(os.path.join(os.path.dirname(OUT), "problems.json"), encoding="utf-8") as f:
-        think(models, json.load(f))
+        problems = json.load(f)
+    lean(models, problems) if a.what == "lean" else think(models, problems, (a.only,) if a.only else tuple(MODES))
