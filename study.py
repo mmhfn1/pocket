@@ -209,8 +209,8 @@ def run(arm, seed):
         finally:
             brain.close()
         open(path(f"done-{n}"), "w").close()
-        if n > 1:
-            os.remove(was + ".gguf")  # can be rebuilt from the add-on, which is kept
+        for old in [was] * (n > 1) + [new] * (n == ROUNDS):
+            os.remove(old + ".gguf")  # can be rebuilt from the add-on, which is kept; all 84 last ones would fill the disk
 
 
 # ---------- all of them ----------

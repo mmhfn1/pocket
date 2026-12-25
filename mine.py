@@ -130,8 +130,17 @@ class Brain:
                 "samplers": ["top_k", "top_p", "temperature"], "top_k": 64 if temperature else 1, "top_p": 0.95,  # no top_k = 6x slower
                 "cache_prompt": False}
         req = urllib.request.Request(self.url + "/completion", json.dumps(body).encode(), {"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=600) as r:
-            out = json.load(r)
+        for left in range(4, -1, -1):
+            try:
+                with urllib.request.urlopen(req, timeout=600) as r:
+                    out = json.load(r)
+                break
+            except urllib.error.HTTPError:
+                raise
+            except OSError:  # Windows runs out of socket buffers for a moment; the same question with the same seed is asked again
+                if not left or self.proc.poll() is not None:
+                    raise
+                time.sleep(5)
         return out["content"], len(ids), out["tokens_predicted"], out["stop_type"] == "eos"
 
     def close(self):

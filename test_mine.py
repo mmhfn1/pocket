@@ -97,4 +97,21 @@ def work(temp, steps):
 assert work(60, 20) == 0                                   # cool: no napping
 assert 0 < work(74, 20) < work(78, 20) < work(84, 20)      # warmer: longer naps, much longer past 80
 assert work(60, 20) == 0                                   # cool again: full speed at once
+
+import io, types, urllib.error  # one hiccup in Windows' sockets must not throw a whole exam away, and a dead engine must still stop it
+brain, asked = mine.Brain.__new__(mine.Brain), []
+mine.gate = mine.time.sleep = lambda *a: None
+def flaky(req, timeout, fails=2):
+    asked.append(req.data)
+    if len(asked) <= fails:
+        raise urllib.error.URLError(OSError(10055, "no buffer space"))
+    return io.BytesIO(json.dumps({"content": "Answer: 13", "tokens_predicted": 4, "stop_type": "eos"}).encode())
+mine.urllib.request.urlopen, brain.url, brain.proc = flaky, "http://x", types.SimpleNamespace(poll=lambda: None)
+assert brain.ask([1, 2], 0, 7) == ("Answer: 13", 2, 4, True) and len(asked) == 3 and len(set(asked)) == 1
+brain.proc.poll, asked[:] = lambda: 1, []
+try:
+    brain.ask([1, 2], 0, 7)
+    assert False, "a dead engine went unnoticed"
+except OSError:
+    assert len(asked) == 1
 print("ok")
