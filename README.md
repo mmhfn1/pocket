@@ -1,2 +1,104 @@
 # pocket
-making small, low-parameter edge models teach itself to reason better through solving puzzles and rl
+
+**A 1B-parameter model that teaches itself to reason better, by solving puzzles that code can mark.**
+
+[Live dashboard](https://pocket.giridharkannan.com) · [Test your own models](#test-your-own-models) · [What it learnt, and what it didn't](#results)
+
+It practises on endless generated puzzles, code marks every answer, and it learns from its own right and wrong attempts. A new version replaces the old one only if it does surely better on a fresh exam. No other model's answers are ever used for training.
+
+It runs on two machines that take turns: a PC with an RTX 3090, and a small always-on mini PC (8 slow cores, 12 GB of memory, no usable graphics card) that carries on learning whenever the PC is off.
+
+## Results
+
+Granite 4.0 1B, after 20 rounds on the PC. The model never saw any of these puzzles in training.
+
+| | Original | Trained |
+|---|---|---|
+| Kinds of puzzle it practises (fresh exam) | | **+16.8 points** (95% range 12.8 to 21.0) |
+| Kinds it never practises | 50.5% | 45.5% |
+| 60-puzzle race on the mini PC | 47% | **58%** |
+
+**The catch:** it got better at what it practises, not at reasoning in general. On kinds it never practises it lost 5 points, most of them in letter counting. That is why those kinds are always reported separately, and why the exam includes a guard against forgetting.
+
+**Correcting the working helps more.** Code reads each exact step in an answer (sums, remainders, algebra, dates), and when one is false it is put right and the model carries on from there. On 1,800 saved first tries that took it from 32.2% to 42.1%; simply trying again gave 33.0%. This is the model plus a checker, on kinds it practises, not the model alone. Corrected answers are also training material now; whether that teaches the model to stop making those mistakes is not known yet.
+
+## Test your own models
+
+Any GGUF file that [llama.cpp](https://github.com/ggml-org/llama.cpp) can run, on Windows or Linux (macOS should work too, but nobody has tried it). No graphics card needed, and nothing leaves your machine. You need [uv](https://docs.astral.sh/uv/) and llama.cpp's `llama-server` on your PATH (or its location in `LLAMA_SERVER`).
+
+```
+git clone https://github.com/mmhfn1/pocket
+cd pocket
+uv sync
+uv run pocket.py test my-model.gguf another.gguf
+```
+
+Each model gets the same 60 puzzles, so models tested months apart still compare. Stop it whenever you like; the same command carries on. Then:
+
+```
+uv run pocket.py test my-model.gguf --puzzles 200 --correct
+uv run pocket.py scores
+```
+
+`--correct` runs the answers again with false steps put right, and shows how much that helps your model. Answers stop at 400 tokens, which is deliberate: this measures short, clear reasoning.
+
+### Your own dashboard
+
+```
+uv run pocket.py dashboard
+```
+
+It opens http://localhost:8097 and updates live while models are being tested or trained. Only your own machine can reach it.
+
+### Settings
+
+| Variable | What it does |
+|---|---|
+| `LLAMA_SERVER` | Where `llama-server` is, if it isn't on your PATH |
+| `LLAMA_ARGS` | Extra options for it, such as `-t 4` for four cores, or `--device none` to leave the graphics card out |
+| `NEIGHBOUR` | Address of another llama.cpp server on the same machine whose work should go first |
+
+## How a round works
+
+1. **Practise.** 1,260 new puzzles of 30 kinds, 8 tries each, harder as it improves.
+2. **Mark.** Code checks every answer, and Lean 4 proves each exact step in the working true or false. A right answer with a false step got there by luck, so it is not learnt from.
+3. **Learn.** From pairs of its own answers, the better against the worse ([iterative reasoning preference optimisation](https://arxiv.org/abs/2404.19733)), in one LoRA add-on. Half of each update is kept, because whole ones forgot more than they taught.
+4. **Exam.** Old and new sit the same 1,250 fresh puzzles, 480 of them kinds it never practises.
+5. **Keep or bin.** The new version stays only if it is at least 95% surely better and has not forgotten the rest.
+
+## Learning on the mini PC
+
+Training a model this size normally needs a graphics card. [edge.py](edge.py) does it on two processor cores by changing only the last 8 of 40 layers. The others are read from disk one at a time, run once over every answer, and dropped, so the whole model is never in memory. The compressed model file is then edited in place. Its results are tested against the transformers library, and its file against llama.cpp's converter, byte for byte.
+
+A round there is small (90 puzzles, 4 tries each), so most changes are too small to call. There are three verdicts: surely better becomes the champion, looking worse is dropped, and anything between keeps learning.
+
+The two never train at once. While the PC trains it sends live numbers, and the mini PC waits for as long as they arrive. When the PC goes off, the mini PC carries on from the version it left; when the PC is back, it first fetches what was learnt meanwhile.
+
+## Train on your own machine
+
+The full trainer is written for Windows with an NVIDIA card; it has only been run on an RTX 3090.
+
+1. `uv sync --extra train`
+2. Put a base model from Hugging Face in `models/<name>` and set `BASE_MODEL=<name>` (default `granite`, for [Granite 4.0 1B](https://huggingface.co/ibm-granite/granite-4.0-1b)).
+3. In `tools/`: a CUDA build of llama.cpp in `cuda/`, its source in `llama.cpp/` for the converter, and [Lean 4](https://github.com/leanprover/lean4/releases) in `lean/`.
+4. `uv run mine.py`, and `uv run pocket.py dashboard` to watch.
+
+It rests when the card is warm and whenever something fills the screen. To add a mini PC, put its ssh name in `run/mini.txt`, copy this folder there as `pocket-evolution`, and run `start.sh` on it. The mini PC's trainer supports Granite 4.0 1B only.
+
+## Files
+
+| | |
+|---|---|
+| [pocket.py](pocket.py) | Test models, show scores, open the dashboard |
+| [puzzles.py](puzzles.py) | The puzzles, from [reasoning-gym](https://github.com/open-thought/reasoning-gym), and the marking |
+| [bench.py](bench.py) | Races models under equal conditions |
+| [mine.py](mine.py) | The trainer for the PC |
+| [mini.py](mini.py), [edge.py](edge.py), [link.py](link.py) | The trainer for the mini PC, its learning code, and the handover |
+| [proof.py](proof.py) | Reads the steps in an answer, corrects them, and has Lean prove them |
+| [monitor.py](monitor.py), [dashboard.html](dashboard.html) | The live dashboard |
+| [compare2.py](compare2.py), [proof_trial.py](proof_trial.py), [mend_trial.py](mend_trial.py) | The experiments behind the numbers above |
+| `test_*.py` | The tests; run each with `uv run` |
+
+## Licence
+
+Apache 2.0, see [LICENSE](LICENSE).
