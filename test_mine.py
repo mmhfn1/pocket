@@ -1,5 +1,5 @@
 """The trainer's decisions, without a model. Run: .venv/Scripts/python test_mine.py"""
-import os, sys
+import json, os, sys
 import mine
 
 good, bad, slow = (True, 2.0, 50), (False, 2.0, 50), (True, 8.0, 300)
@@ -39,6 +39,28 @@ assert pick(say(9), say(3), say(5), say(1, 7)) == [(5, 1, True)]                
 assert pick(say(5), say(1, 7), say(4, 7), say(6, 7), say(20, 7)) == [(5, 4, True), (5, 6, True)]  # the wrong ones nearest in length
 assert pick(say(3), say(4), say(9)) == [(4, 9, True)] and pick(say(3), say(3)) == []    # all right: middling beats rambling, else nothing
 assert pick(say(3), say(8, done=False)) == [(3, 8, False)] and pick(say(1, 7)) == []    # cut off counts as wrong; never solved is skipped
+
+
+
+
+class Fake:  # an engine that answers every simple equation with 13
+    def ask(self, ids, temperature, seed):
+        return "Answer: 13", 9, 4, True
+
+
+shown = []
+mine.save = lambda name, value: shown.append(json.loads(json.dumps(value)))
+assert len(mine.answer(Fake(), mine.AutoTokenizer.from_pretrained(mine.BASE), [p] * 5, stage="x")) == 5
+assert (shown[-1]["done"], shown[-1]["total"], shown[-1]["stage_wrote"], shown[-1]["used"]) == (5, 5, 20, {"read": 45, "wrote": 20})
+assert shown[-1]["samples"][0]["right"] and shown[-1]["samples"][0]["wanted"] == "13"
+
+
+def locked(*a):
+    raise PermissionError
+
+
+mine.save = locked
+mine.live(stage="y")  # the page reading the file must not stop the trainer
 
 naps, clock = [], [1000.0]
 mine.time.time = lambda: clock[0]

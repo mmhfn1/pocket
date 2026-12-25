@@ -141,11 +141,38 @@ def prompts(tok, pids):
                                     add_generation_prompt=True, enable_thinking=False) for p in pids]
 
 
-def answer(brain, tok, pids, temperature=0, seed=0):
+LIVE, USED = {}, {"read": 0, "wrote": 0}  # what the dashboard shows now; tokens used this round
+
+
+def live(**now):
+    """For monitor.py. Showing progress must never be able to stop the training."""
+    LIVE.update(now, at=time.time())
+    try:
+        save("live.json", LIVE)
+    except OSError:  # Windows refuses while the page is reading it; the next one gets through
+        pass
+
+
+def sample(pid, text, wrote, done):
+    entry = puzzle(pid)[1]
+    return {"puzzle": pid, "question": entry["question"], "answer": text, "wanted": str(entry["answer"]), "tokens": wrote,
+            "right": done and right(pid, text)}
+
+
+def answer(brain, tok, pids, temperature=0, seed=0, stage="exam"):
     """[(text, tokens read, tokens written, finished)] in the order given."""
     ids = [tok(p, add_special_tokens=False).input_ids for p in prompts(tok, pids)]
     with ThreadPoolExecutor(AT_ONCE) as pool:
-        got = list(pool.map(lambda k: brain.ask(ids[k], temperature, seed * 100_003 + k), range(len(ids))))
+        got, shown = [], 0
+        live(stage=stage, done=0, total=len(ids), started=time.time(), stage_read=0, stage_wrote=0, samples=[])
+        for g in pool.map(lambda k: brain.ask(ids[k], temperature, seed * 100_003 + k), range(len(ids))):
+            got.append(g)
+            USED["read"] += g[1]
+            USED["wrote"] += g[2]
+            if time.time() - shown > 1 or len(got) == len(ids):
+                shown = time.time()
+                live(done=len(got), stage_read=sum(x[1] for x in got), stage_wrote=sum(x[2] for x in got), used=USED,
+                     samples=[sample(p, t, w, d) for p, (t, _, w, d) in list(zip(pids, got))[-3:]])
     if sum("!!!!!!!!" in g[0] for g in got) > len(got) / 50:
         raise RuntimeError("the engine is writing garbage, so its scores mean nothing")  # stop rather than learn from it
     return got
@@ -182,16 +209,17 @@ def choose(tries, got):
 
 def learn(pairs, recipe, seed, addon, out):
     """Runs the training below as its own process, so that all its memory is handed back before the engine starts again: this
-    PC has only 28 GB for everything. Returns the average loss."""
+    PC has only 28 GB for everything. Returns the average loss and the tokens trained on."""
     job = os.path.join(RUN, "job.json")
     save("job.json", {"pairs": pairs, "recipe": recipe, "seed": seed, "addon": addon, "out": out})
     done = subprocess.run([sys.executable, "-W", "ignore", os.path.abspath(__file__), "--learn", job], stdout=subprocess.PIPE,
                           text=True, check=True, env={**os.environ, "BASE_MODEL": NAME})
     said = json.loads(done.stdout.strip().splitlines()[-1])
     Rest.paused += said["paused"]
+    live(stage="building the compressed file", total=0, samples=[])
     small_file(out + ".whole", out + ".gguf")
     shutil.rmtree(out + ".whole")
-    return said["loss"]
+    return said["loss"], said["tokens"]
 
 
 def train(pairs, recipe, seed, addon, out):
@@ -231,9 +259,18 @@ def train(pairs, recipe, seed, addon, out):
                 core.lm_head(h[here]).float() / getattr(core.config, "logits_scaling", 1), x[:, len(q):][here], reduction="none")
         return [w.sum() for w in words.split([len(a) for a in answers])]
 
+    named = {"round": seed, "recipe": recipe, "champion": os.path.basename(addon), "pairs": [
+        {"puzzle": p, "question": puzzle(p)[1]["question"], "better": good, "worse": bad, "finished": done}
+        for p, good, bad, done in random.Random(seed).sample(pairs, min(12, len(pairs)))]}
+    before, t0 = [], time.time()
     with torch.no_grad():
-        before = [float(g - b) for g, b in (score(*row) for row in rows)]
-    order, losses = list(range(len(rows))), []
+        for row in rows:
+            g, b = score(*row)
+            before.append(float(g - b))
+            if len(before) % 20 == 1:
+                live(stage="learning: first look at the pairs", done=len(before), total=len(rows), started=t0, samples=[], **named)
+    order, losses, gaps, used, stepped, t0 = list(range(len(rows))), [], [], 0, 0, time.time()
+    steps = recipe["epochs"] * -(-len(rows) // 8)
     for _ in range(recipe["epochs"]):
         random.Random(seed).shuffle(order)
         for k, i in enumerate(order):
@@ -244,8 +281,16 @@ def train(pairs, recipe, seed, addon, out):
             loss = -torch.nn.functional.logsigmoid(BETA * (g - b - before[i])) - g / len(good)
             (loss / 8).backward()
             losses.append(loss.item())
+            gaps.append(float(g - b))
+            used += 2 * len(q) + len(good) + len(bad)
             if k % 8 == 7 or k + 1 == len(order):
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                grad = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                size, stepped = k % 8 + 1, stepped + 1
+                step = {"round": seed, "step": stepped, "steps": steps, "loss": round(statistics.mean(losses[-size:]), 4),
+                        "prefers": round(sum(x > 0 for x in gaps[-size:]) / size, 3), "grad": round(float(grad), 3),
+                        "lr": opt.param_groups[0]["lr"], "tokens": used, "at": time.time()}
+                append("steps.jsonl", step)
+                live(stage="learning", done=step["step"], total=steps, started=t0, trained=used, samples=[], **named)
                 opt.step()
                 opt.zero_grad(set_to_none=True)
     shutil.rmtree(out, ignore_errors=True)
@@ -259,15 +304,15 @@ def train(pairs, recipe, seed, addon, out):
     for f in os.listdir(BASE):  # the base's own settings: transformers renames things in them that the converter then misreads
         if f.endswith((".json", ".jinja", ".txt")) and f != "model.safetensors.index.json":
             shutil.copy(os.path.join(BASE, f), whole)
-    print(json.dumps({"loss": average, "paused": Rest.paused}))
+    print(json.dumps({"loss": average, "paused": Rest.paused, "tokens": used}))
 
 
 # ---------- judging ----------
 
-def exam(brain, tok, pids):
+def exam(brain, tok, pids, stage):
     """One (right, seconds on the mini PC, tokens written) per puzzle."""
     return [(right(p, t), read / READ + wrote / WRITE, wrote)
-            for p, (t, read, wrote, _) in zip(pids, answer(brain, tok, pids))]
+            for p, (t, read, wrote, _) in zip(pids, answer(brain, tok, pids, stage=stage))]
 
 
 def per_minute(marks):
@@ -294,7 +339,7 @@ def better(old, new, old_guard, new_guard, reps=2000):
 
 def check(brain, tok, n):
     """The locked exam: same puzzles every time, never trained on, and never used to accept or reject anything."""
-    got = answer(brain, tok, LOCKED)
+    got = answer(brain, tok, LOCKED, stage="locked exam")
     marks = [(right(p, t), read / READ + wrote / WRITE, wrote) for p, (t, read, wrote, _) in zip(LOCKED, got)]
     kinds = {p.split(":")[0] for p in LOCKED}
     rec = {"round": n, "n": len(LOCKED), "right": round(share(marks), 3), "tokens": round(statistics.mean(m[2] for m in marks)),
@@ -405,15 +450,18 @@ def main(rounds):
             break
         n, r, t0, Rest.paused = state["round"] + 1, state["recipe"], time.time(), 0
         print(f"round {n}: digging", flush=True)
+        USED.update(read=0, wrote=0)
+        live(stage="making puzzles", round=n, recipe=r, champion=state["champion"], base=NAME, by=state["by"], misses=state["misses"],
+             total=0, samples=[], pairs=[], trained=0, round_started=t0, levels=state["levels"])
         test = fresh(EXAM, seeds(n)[0], state["levels"], state["trained"] + raced)
         guard = fresh(200, seeds(n)[0], {}, raced, GUARD)
         asked = [puzzle(p)[1]["question"] for p in test]
         dig = fresh(r["puzzles"], seeds(n)[1], state["levels"], raced + asked)
         tries = [p for p in dig for _ in range(r["tries"])]
-        got = answer(brain, tok, tries, r["temperature"], seed=n)
+        got = answer(brain, tok, tries, r["temperature"], seed=n, stage="practising")
         best = choose(tries, got)
         solved = {p for p, *_ in best} | {p for p, (t, _, _, done) in zip(tries, got) if done and right(p, t)}
-        old = exam(brain, tok, test + guard)
+        old = exam(brain, tok, test + guard, "exam: current champion")
         old, old_guard = old[:len(test)], old[len(test):]
         rec = {"round": n, "recipe": r, "by": state["by"], "levels": dict(state["levels"]), "solved": len(solved), "pairs": len(best), "dug": len(dig),
                "right": round(share(old), 3), "tokens": round(statistics.mean(m[2] for m in old)), "per_min": round(per_minute(old), 2)}
@@ -421,12 +469,12 @@ def main(rounds):
         if len(best) >= 20:
             print(f"round {n}: learning from {len(best)} pairs", flush=True)
             brain.close()  # one model on the card at a time
-            loss = learn(best, r, n, path(state["champion"]), path(f"round-{n}"))
+            loss, trained = learn(best, r, n, path(state["champion"]), path(f"round-{n}"))
             brain = Brain(path(f"round-{n}.gguf"))
-            new = exam(brain, tok, test + guard)
+            new = exam(brain, tok, test + guard, "exam: new version")
             new, new_guard = new[:len(test)], new[len(test):]
             won, chance_right, chance = better(old, new, old_guard, new_guard)
-            rec |= {"loss": round(loss, 3), "new_right": round(share(new), 3), "new_tokens": round(statistics.mean(m[2] for m in new)),
+            rec |= {"loss": round(loss, 3), "trained": trained, "new_right": round(share(new), 3), "new_tokens": round(statistics.mean(m[2] for m in new)),
                     "new_per_min": round(per_minute(new), 2), "chance": round(chance, 3), "chance_right": round(chance_right, 3),
                     "guard": round(share(old_guard), 3), "new_guard": round(share(new_guard), 3)}
         rec["won"] = won
@@ -454,7 +502,7 @@ def main(rounds):
         if state["misses"] and state["misses"] % 3 == 0:
             state["recipe"], state["by"] = propose(r, history + [rec])
         state["round"] = n
-        rec |= {"minutes": round((time.time() - t0) / 60, 1), "paused_min": round(Rest.paused / 60, 1), "at": int(time.time())}
+        rec |= {"minutes": round((time.time() - t0) / 60, 1), "paused_min": round(Rest.paused / 60, 1), "at": int(time.time()), **USED}
         history = (history + [rec])[-12:]
         append("log.jsonl", rec)
         save("state.json", state)
