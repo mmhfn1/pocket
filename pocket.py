@@ -1,12 +1,13 @@
-"""Test your own models on your own machine.
+"""Test your own models on your own machine, and watch it live.
 
     python pocket.py test my-model.gguf other.gguf     60 reasoning puzzles for each, then the league table; resumes if stopped
     python pocket.py test my-model.gguf --puzzles 200 --correct     more puzzles, then again with false steps corrected
+    python pocket.py dashboard                         the live page, at http://localhost:8097, for you only
     python pocket.py scores                            the table again
 
 Needs llama.cpp's llama-server, on your PATH or named in LLAMA_SERVER. Any model it can run will do. Nothing leaves your machine.
 """
-import argparse, json, os, shlex, shutil, signal, sys
+import argparse, json, os, shlex, shutil, signal, sys, threading, webbrowser
 
 import bench
 from puzzles import TASKS, make, table
@@ -51,13 +52,22 @@ def main():
     t.add_argument("models", nargs="+")
     t.add_argument("--puzzles", type=int, default=60)
     t.add_argument("--correct", action="store_true", help="also with false steps corrected")
+    d = do.add_parser("dashboard")
+    d.add_argument("--port", type=int, default=8097)
+    d.add_argument("--no-browser", action="store_true")
     do.add_parser("scores")
     a = ap.parse_args()
     if a.do == "test":
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so that a stopped test also stops its model server
         test(a.models, a.puzzles, a.correct)
-    else:
+    elif a.do == "scores":
         scores()
+    else:
+        import monitor
+        print(f"Dashboard at http://localhost:{a.port} (Ctrl+C stops it)", flush=True)
+        if not a.no_browser:
+            threading.Timer(1, webbrowser.open, (f"http://localhost:{a.port}",)).start()
+        monitor.serve(a.port)
 
 
 if __name__ == "__main__":
