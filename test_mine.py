@@ -21,6 +21,10 @@ assert r == {**mine.START, "tries": 16} and by != "random", (r, by)
 os.environ["PROPOSER"] = "exit 1"
 assert mine.propose(mine.START, [])[1] == "random"  # a broken proposer never stops the run
 
+gb = lambda weights: 24 * mine.share_of_card(weights)   # what learning was measured to hold on to, by size of the weights:
+assert gb(1.75) > 5 and gb(3.26) > 5 and gb(7.7) > 9.7 and gb(10.25) > 14.2  # Qwen 0.8B, Granite, Ministral, Gemma
+assert gb(10.25) + 2 < 18                                   # or it would wait for ever: this PC never has more to spare
+
 levels = dict.fromkeys(mine.PRACTICE, 1)
 dig = mine.fresh(60, 11, levels, [])
 asked = [mine.puzzle(p)[1]["question"] for p in dig]

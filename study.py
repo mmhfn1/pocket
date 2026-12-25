@@ -267,7 +267,7 @@ def main(at):
         note("ledger.jsonl", {"what": "start", "model": model, "arm": arm, "seed": seed, "commit": said, "code": code})
         done = subprocess.run([sys.executable, "-W", "ignore", "-u", os.path.abspath(__file__), "--run", model, arm, str(seed)], stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                               env={**os.environ, "BASE_MODEL": model, "RUN_NAME": os.path.relpath(folder(*job), os.path.join(HERE, "run"))})
-        note("ledger.jsonl", {"what": "finished" if not done.returncode else "crashed", "model": model, "arm": arm, "seed": seed, "error": done.stderr[-1500:] if done.returncode else ""})
+        note("ledger.jsonl", {"what": "finished" if not done.returncode else "crashed", "model": model, "arm": arm, "seed": seed, "error": done.stderr[-5000:] if done.returncode else ""})
         if done.returncode:
             failed[job] = failed.get(job, 0) + 1
             print(job, "crashed:", done.stderr[-600:], flush=True)

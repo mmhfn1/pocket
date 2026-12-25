@@ -27,7 +27,15 @@ RANGES = {"lr": (1e-5, 1e-3), "tries": (2, 16), "temperature": (0.3, 1.2), "epoc
 START = {"lr": 3e-5, "tries": 8, "temperature": 0.8, "epochs": 1, "puzzles": 1260}  # best found in compare.py and compare2.py
 WARM = 70  # degrees where naps begin; they grow with the heat, so the card settles in the mid to high 70s. Its own limit is 83
 WEIGHTS = sum(os.path.getsize(f) for f in glob.glob(os.path.join(BASE, "*.safetensors"))) / 1e9
-VRAM = (WEIGHTS + 2.2 * max(1, WEIGHTS / 3.1)) / 24  # share of the card training may use: Windows also counts this against the PC's own 28 GB, so more starves other apps
+
+
+def share_of_card(weights):
+    """How much of the card training may use. Windows also counts it against the PC's own 28 GB, so more starves other apps. Measured on
+    the longest lessons: a small model needs nearly as much on top of its weights as a big one, and the biggest never over 4.4 GB on top."""
+    return max(5.5, weights + 2.2 * min(2, max(1, weights / 3.1))) / 24
+
+
+VRAM = share_of_card(WEIGHTS)
 BETA = 0.1  # how firmly pairs push, from the paper
 BLEND = 0.5  # share of each round's learning that is kept: whole steps forgot more than they taught (compare2.py)
 EXAM, HOLD, AT_ONCE, PORT = 770, 480, 48, 8098
@@ -299,17 +307,24 @@ def push(g, b, was, words):
     return -logsigmoid(BETA * (g - b - was)) - g / words
 
 
+def trainable():
+    """The base model on the card, ready to learn. Ministral comes only as a model that also takes pictures."""
+    import torch
+    from transformers import AutoConfig, AutoModelForCausalLM, AutoModelForImageTextToText
+    kind = AutoModelForCausalLM if type(AutoConfig.from_pretrained(BASE)) in AutoModelForCausalLM._model_mapping else AutoModelForImageTextToText
+    return kind.from_pretrained(BASE, dtype=torch.bfloat16, device_map={"": 0})  # straight to the card
+
+
 def train(pairs, recipe, seed, addon, out):
     """Carries on training the add-on (LoRA) in folder addon with pairs from choose(); saves it in out, plus the whole model in out.whole.
     All learning lives in that one add-on at full precision and is merged into a fresh copy of the base each time, so rounding
     never builds up. Retraining every weight instead would need more memory than the PC can spare."""
     import torch  # here, not at the top: the main process never needs it, and it is a big one to keep loaded
     from peft import LoraConfig, PeftModel, get_peft_model
-    from transformers import AutoModelForCausalLM
     tok = tokenizer()
     torch.manual_seed(seed)
     torch.cuda.set_per_process_memory_fraction(VRAM)
-    model = AutoModelForCausalLM.from_pretrained(BASE, dtype=torch.bfloat16, device_map={"": 0})  # straight to the card
+    model = trainable()
     if os.path.isdir(addon):
         model = PeftModel.from_pretrained(model, addon, is_trainable=True)
     else:

@@ -28,9 +28,8 @@ def rebuild(addon, out):
     """The compressed file of a finished round, made the way mine.train and mine.learn made it. The study keeps only add-ons."""
     import mine, torch
     from peft import PeftModel
-    from transformers import AutoModelForCausalLM
     whole = out + ".whole"
-    model = PeftModel.from_pretrained(AutoModelForCausalLM.from_pretrained(mine.BASE, dtype=torch.bfloat16, device_map={"": 0}), addon)
+    model = PeftModel.from_pretrained(mine.trainable(), addon)
     model.merge_and_unload().save_pretrained(whole)
     del model
     torch.cuda.empty_cache()
