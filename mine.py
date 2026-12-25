@@ -9,7 +9,7 @@ Everything is saved after each round, so it can be stopped and started at any ti
 answers, marked by code. When it stops improving, the training recipe changes: at random, or by asking whatever command
 PROPOSER names (e.g. PROPOSER="claude -p" now, "ollama run qwen3.5" later). A proposer only ever sets numbers in RANGES.
 """
-import argparse, ctypes, json, os, random, re, shutil, statistics, subprocess, sys, threading, time, urllib.request
+import argparse, ctypes, glob, json, os, random, re, shutil, statistics, subprocess, sys, threading, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 os.environ["USE_HUB_KERNELS"], os.environ["HF_HUB_OFFLINE"] = "0", "1"  # never fetch models or add-on code mid-run
@@ -20,13 +20,14 @@ from puzzles import TASKS, make, puzzle, right
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = os.environ.get("BASE_MODEL", "granite")  # a folder in models/; each base keeps its own history in run/
-BASE, RUN = os.path.join(HERE, "models", NAME), os.path.join(HERE, "run", NAME)
+BASE, RUN = os.path.join(HERE, "models", NAME), link.RUN
 RULE, LIMIT = MODES["think"]
 READ, WRITE = 38.0, 15.0  # tokens a second on the mini PC (Qwen3.5 0.8B, first trial); turns token counts into its time
 RANGES = {"lr": (1e-5, 1e-3), "tries": (2, 16), "temperature": (0.3, 1.2), "epochs": (1, 3), "puzzles": (100, 2400)}
 START = {"lr": 3e-5, "tries": 8, "temperature": 0.8, "epochs": 1, "puzzles": 1260}  # best found in compare.py and compare2.py
 WARM = 70  # degrees where naps begin; they grow with the heat, so the card settles in the mid to high 70s. Its own limit is 83
-VRAM = 0.22  # share of the card training may use: Windows also counts this against the PC's own 28 GB, so more starves other apps
+WEIGHTS = sum(os.path.getsize(f) for f in glob.glob(os.path.join(BASE, "*.safetensors"))) / 1e9
+VRAM = (WEIGHTS + 2.2 * max(1, WEIGHTS / 3.1)) / 24  # share of the card training may use: Windows also counts this against the PC's own 28 GB, so more starves other apps
 BETA = 0.1  # how firmly pairs push, from the paper
 BLEND = 0.5  # share of each round's learning that is kept: whole steps forgot more than they taught (compare2.py)
 EXAM, HOLD, AT_ONCE, PORT = 770, 480, 48, 8098
@@ -143,6 +144,12 @@ def tokenizer():
     return AutoTokenizer.from_pretrained(BASE, padding_side="left")
 
 
+def closing(tok):
+    """The word the model itself ends an answer with, which is not always the one its tokenizer calls the end."""
+    said = tok.apply_chat_template([{"role": "user", "content": "a"}, {"role": "assistant", "content": "@@"}], tokenize=False)
+    return tok(said.split("@@")[-1], add_special_tokens=False).input_ids[0]
+
+
 def prompts(tok, pids):
     return [tok.apply_chat_template([{"role": "user", "content": f"{puzzle(p)[1]['question']}\n\n{RULE}"}], tokenize=False,
                                     add_generation_prompt=True, enable_thinking=False) for p in pids]
@@ -206,14 +213,14 @@ def flawed(tries, got):
     return {k for k, s in enumerate(steps) if any(not c[1] and sure[c] for c in s)}, sum(map(len, steps))
 
 
-def lessons(brain, tok, tries, got, false):
+def lessons(brain, tok, tries, got, false, wide=True):
     """[(puzzle, corrected answer, the model's own wrong one, whether that finished)], one per puzzle at most. A wrong answer is
     cut at its first false step, that step is put right, and the model carries on. Only if that leads it to the right answer is
     it a lesson: the two then differ from exactly the step that went wrong."""
     picked = {}
     for k in sorted(false):
         p, (text, _, _, done) = tries[k], got[k]
-        if p not in picked and not (done and right(p, text)) and (m := mend(text)):
+        if p not in picked and not (done and right(p, text)) and (m := mend(text, wide)):
             picked[p] = (k, m[0])
     ids = [tok(q, add_special_tokens=False).input_ids for q in prompts(tok, picked)]
 
@@ -226,7 +233,7 @@ def lessons(brain, tok, tries, got, false):
                 return None
             more, read, wrote, done = brain.ask(q + had, 0, 0, LIMIT - len(had))
             text += more
-            if not (m := mend(text)):
+            if not (m := mend(text, wide)):
                 return (p, text, got[k][0], got[k][3]) if done and right(p, text) else None
             text = m[0]
         return None
@@ -235,20 +242,22 @@ def lessons(brain, tok, tries, got, false):
         return [x for x in pool.map(go, zip(picked.items(), ids)) if x]
 
 
-def choose(tries, got, false=frozenset()):
+def choose(tries, got, false=frozenset(), proved=frozenset()):
     """[(puzzle, better answer, worse answer, whether the worse one finished)] to learn from. A right answer beats the wrong
     ones nearest to it in length, so that length itself is not what gets taught: that made answers so short they went wrong.
     When every try was right, a middling answer beats one that rambles. Puzzles never solved teach nothing, nor do right answers
-    whose working has a false step (their numbers are in false): those got there by luck."""
+    whose working has a false step (their numbers are in false): those got there by luck. Right answers with working that was
+    checked and holds (in proved) come before those that could not be checked."""
     by, out = {}, []
     for k, (p, (text, _, wrote, done)) in enumerate(zip(tries, got)):
         ok = done and right(p, text)
         if not (ok and k in false):
-            by.setdefault(p, []).append((wrote, text, done, ok))
+            by.setdefault(p, []).append((wrote, text, done, ok, k in proved))
     for p, all_ in by.items():
         good, bad = sorted(a for a in all_ if a[3]), [a for a in all_ if not a[3]]
         if not good:
             continue
+        good = [a for a in good if a[4]] or good
         best = good[len(good) // 2]
         if bad:
             out += [(p, best[1], b[1], b[2]) for b in sorted(bad, key=lambda b: abs(b[0] - best[0]))[:2]]
@@ -299,10 +308,16 @@ def train(pairs, recipe, seed, addon, out):
     core = model.get_base_model()
     start = {n: p.detach().cpu().clone() for n, p in model.named_parameters() if p.requires_grad}  # off the card, which is near its share
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=recipe["lr"], weight_decay=0.0)
-    ids = lambda text: tok(text, add_special_tokens=False).input_ids
-    rows = [(ids(q), ids(good) + [tok.eos_token_id], ids(bad) + [tok.eos_token_id] * done)
-            for q, (_, good, bad, done) in zip(prompts(tok, [p[0] for p in pairs]), pairs)]
-    rows = [x for x in rows if len(x[0]) + max(len(x[1]), len(x[2])) <= 900]  # longer ones would not fit in VRAM's share
+    ids, end = lambda text: tok(text, add_special_tokens=False).input_ids, closing(tok)
+    rows = []
+    for q, (_, good, bad, done) in zip(prompts(tok, [p[0] for p in pairs]), pairs):
+        q, good, bad = ids(q), ids(good), ids(bad)
+        if done is None:  # a single step: what came before it is part of the question, and only the step itself is learnt
+            n = len(os.path.commonprefix([good, bad]))
+            rows.append((q + good[:n], good[n:], bad[n:]))
+        else:
+            rows.append((q, good + [end], bad + [end] * done))
+    rows = [x for x in rows if x[1] and x[2] and len(x[0]) + max(len(x[1]), len(x[2])) <= 900]  # longer ones would not fit in VRAM's share
 
     def score(q, *answers):
         """How likely the model finds each answer to q: the sum of the log chances of its words."""
@@ -317,7 +332,8 @@ def train(pairs, recipe, seed, addon, out):
                 core.lm_head(h[here]).float() / getattr(core.config, "logits_scaling", 1), x[:, len(q):][here], reduction="none")
         return [w.sum() for w in words.split([len(a) for a in answers])]
 
-    named = {"round": seed, "recipe": recipe, "champion": os.path.basename(addon), "pairs": [
+    at = LIVE.get("round", seed)
+    named = {"round": at, "recipe": recipe, "champion": os.path.basename(addon), "pairs": [
         {"puzzle": p, "question": puzzle(p)[1]["question"], "better": good, "worse": bad, "finished": done}
         for p, good, bad, done in random.Random(seed).sample(pairs, min(12, len(pairs)))]}
     before, t0 = [], time.time()
@@ -343,7 +359,7 @@ def train(pairs, recipe, seed, addon, out):
             if k % 8 == 7 or k + 1 == len(order):
                 grad = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 size, stepped = k % 8 + 1, stepped + 1
-                step = {"round": seed, "step": stepped, "steps": steps, "loss": round(statistics.mean(losses[-size:]), 4),
+                step = {"round": at, "step": stepped, "steps": steps, "loss": round(statistics.mean(losses[-size:]), 4),
                         "prefers": round(sum(x > 0 for x in gaps[-size:]) / size, 3), "grad": round(float(grad), 3),
                         "lr": opt.param_groups[0]["lr"], "tokens": used, "at": time.time()}
                 append("steps.jsonl", step)
@@ -593,6 +609,7 @@ if __name__ == "__main__":
     ap.add_argument("--learn", help=argparse.SUPPRESS)  # used by learn()
     args = ap.parse_args()
     if args.learn:
+        LIVE.update(link.loads(link.read(os.path.join(RUN, "live.json"))))  # what the main process was showing
         with open(args.learn, encoding="utf-8") as f:
             train(**json.load(f))
     else:
