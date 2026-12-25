@@ -59,9 +59,11 @@ def data():
     with lock:
         if time.time() - page["at"] >= 2:
             pc = link.fed()
-            seen = pc or {**link.now(card=False), "machine": {"temp": hottest(), "free": free_gb()}}
+            own = {**link.now(card=False), "machine": {"temp": hottest(), "free": free_gb()}}
+            seen = pc or own
+            last = pc or link.loads(link.read(link.FEED))  # the study's results stay on the page when the PC is off
             log = lambda name: link.rows(os.path.join(RUN, name))
-            page.update(at=time.time(), body=json.dumps({"now": time.time(), "where": "PC" if pc else NAME, **seen, "rounds": log("log.jsonl"),
+            page.update(at=time.time(), body=json.dumps({"now": time.time(), "where": "PC" if pc else NAME, **seen, "study": last.get("study"), "here": own["live"] if pc else None, "rounds": log("log.jsonl"),
                                                          "checks": log("checks.jsonl"), "race": race}))
         return page["body"]
 

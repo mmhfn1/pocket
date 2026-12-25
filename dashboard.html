@@ -3,8 +3,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Pocket evolution, live</title>
 <style>
-:root{color-scheme:light dark;--page:#f9f9f9;--card:#fff;--ink:#191919;--soft:#666;--grid:#e7e7e7;--axis:#c2c2c2;--a:#257de0;--b:#f47230;--good:#006c10;--bad:#b32424}
-@media(prefers-color-scheme:dark){:root{--page:#0b0b0b;--card:#191919;--ink:#efefef;--soft:#9c9c9c;--grid:#303030;--axis:#474747;--a:#338ced;--b:#e76624;--good:#53c556;--bad:#ff8a8a}}
+:root{color-scheme:light dark;--page:#f9f9f9;--card:#fff;--ink:#191919;--soft:#666;--grid:#e7e7e7;--axis:#c2c2c2;--a:#257de0;--b:#f47230;--c:#8a56d8;--good:#006c10;--bad:#b32424}
+@media(prefers-color-scheme:dark){:root{--page:#0b0b0b;--card:#191919;--ink:#efefef;--soft:#9c9c9c;--grid:#303030;--axis:#474747;--a:#338ced;--b:#e76624;--c:#9a6fe0;--good:#53c556;--bad:#ff8a8a}}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
 main{max-width:1180px;margin:auto;padding:20px 16px 48px}
@@ -42,6 +42,17 @@ a{color:var(--a)}
   <p id="where" class="soft small"></p><p id="stage"></p><p class="soft" id="detail"></p>
   <progress id="bar" max="1" value="0" aria-label="Progress of this step"></progress>
   <div class="tiles" id="tiles"></div>
+</section>
+
+<section id="study" hidden><h2>When does checking a small model's steps help it learn?</h2>
+  <p class="soft small">Each model is trained three times from the same start, with the same puzzles and the same limit on lessons. Only what gets checked in its working differs. Right answers on one exam that none of them ever trains on.</p>
+  <p id="studynow" class="small"></p>
+  <p class="small legend"><span><i class="key" style="background:var(--axis)"></i>Before training</span><span><i class="key" style="background:var(--a)"></i>Lean: every exact step</span><span><i class="key" style="background:var(--b)"></i>Arithmetic: plain sums only</span><span><i class="key" style="background:var(--c)"></i>Neither: final answer only</span></p>
+  <div id="studybars"></div>
+  <h2 style="margin-top:14px">Where the working can be checked, and where it can't</h2>
+  <p class="soft small">Change since before training, in points, averaged over the models that have finished all three. If checking is what helps, Lean should lead in the first two rows and not in the last.</p>
+  <div class="wide"><table id="studywhere"></table></div>
+  <details><summary>Every exam so far</summary><div class="wide"><table id="studyall"></table></div></details>
 </section>
 
 <section data-for="race"><h2>Models side by side, with and without step correction</h2>
@@ -117,9 +128,9 @@ function draw(d) {
   const quiet = l.at ? d.now - l.at : 0
   const test = l.round === "test" || l.round >= 900 || l.stage === "paused"  // compare2.py, which runs while the trainer is paused
   $("trouble").textContent = quiet < 1800 ? "" : !/FINISHED|^$/.test(d.race.now) ? "Training waits while the race runs." : `Nothing new for ${time(quiet)}. The trainer may be stopped, or waiting for other work on the machine.`
-  $("stage").textContent = l.stage === "paused" ? "Training is paused" : l.stage ? test ? `Comparing learning methods: ${l.stage.replace("test: ", "")}` : `Round ${l.round}: ${l.stage}` : d.race.now && d.race.now !== "FINISHED" ? "Racing models. Training starts when the race ends" : "Waiting for the trainer's first live update"
+  $("stage").textContent = l.arm ? `${nice[l.base] || l.base}, ${l.arm === "base" ? "before training" : `${arms[l.arm]} version, seed ${l.seed}, round ${l.round} of ${l.of}`}: ${l.stage}` : l.stage === "paused" ? "Training is paused" : l.stage ? test ? `Comparing learning methods: ${l.stage.replace("test: ", "")}` : `Round ${l.round}: ${l.stage}` : d.race.now && d.race.now !== "FINISHED" ? "Racing models. Training starts when the race ends" : "Waiting for the trainer's first live update"
   const gone = l.started ? l.at - l.started : 0, left = l.total && l.done > 5 && l.done < l.total ? gone / (l.fresh || l.done) * (l.total - l.done) : 0
-  $("where").textContent = `Working on the ${d.where}`
+  $("where").textContent = `Working on ${/^this/.test(d.where) ? "" : "the "}${d.where}${d.here ? `. The mini PC is also ${d.here.stage ? `training Granite (round ${d.here.round}: ${d.here.stage})` : "at work, on the race below"}` : ""}`
   $("detail").textContent = l.total ? `${(l.done || 0).toLocaleString("en-GB")} of ${l.total.toLocaleString("en-GB")} ${l.stage === "learning" ? "steps" : learning ? "pairs" : "answers"}${left ? `, about ${time(left)} left in this step` : ""}` : ""
   $("bar").value = l.total ? l.done / l.total : 0
   const speed = learning ? (l.stage === "learning" ? l.trained / gone : 0) : l.total ? (l.stage_read + l.stage_wrote) / gone : 0
@@ -159,9 +170,34 @@ function draw(d) {
   table("models", ["Version", "Result", "Made on", "Built from", "Learning rate", "Pairs", "Loss", "Right", "Never practised", "Tokens per answer", "Tokens used", "Minutes"],
     versions.map(x => x.lost ? [`round-${x.round}`, ["✓ accepted", "good l"], "PC", from(x.round), ["details lost in a crash", "soft"], ...Array(7)] : [`round-${x.round}`, x.won ? ["✓ accepted", "good l"] : x.verdict === "keeps learning" ? ["→ keeps learning", "l"] : ["✗ rejected", "l soft"], x.on || "PC", x.from || from(x.round), x.recipe.lr.toExponential(0), x.pairs, x.loss, x.new_right === undefined ? pct(x.right) : `${pct(x.right, 1)} → ${pct(x.new_right, 1)}`, x.guard === undefined ? "–" : `${pct(x.guard, 1)} → ${pct(x.new_guard, 1)}`, x.new_tokens === undefined ? x.tokens : `${x.tokens} → ${x.new_tokens}`, x.wrote === undefined ? "–" : big(x.read + x.wrote + (x.trained || 0)), x.minutes]))
   drawRace(d.race)
+  drawStudy(d.study)
   // Someone who only tests models has no training to show, and the other way round
   const trains = Boolean(l.stage || rounds.length), races = d.race.rows.length > 0
   for (const x of document.querySelectorAll("[data-for]")) x.hidden = x.dataset.for === "training" ? !trains && races : !races && trains
+}
+
+const arms = {base: "Before training", lean: "Lean", sums: "Arithmetic", none: "Neither"}, tint = {base: "--axis", lean: "--a", sums: "--b", none: "--c"}
+const nice = {granite: "Granite 4.0 1B", "minicpm5-2b": "MiniCPM5 2B", "qwen3.5-2b": "Qwen3.5 2B", "qwen3.5-0.8b": "Qwen3.5 0.8B", "lfm3-1.7b": "LFM3 1.7B", "gemma-4-e2b": "Gemma 4 E2B", "ministral-3-3b": "Ministral 3 3B"}
+function drawStudy(s) {
+  $("study").hidden = !s
+  if (!s) return
+  const all = s.results, kinds = Object.keys(arms), signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1)
+  const newest = (m, a) => { const rs = all.filter(r => r.model === m && r.arm === a), n = Math.max(...rs.map(r => r.round)); return rs.filter(r => r.round === n) }
+  const models = [...new Set(all.map(r => r.model))], say = ([m, a, n]) => `${nice[m] || m}, ${a === "base" ? "before training" : `${arms[a]}, seed ${n}`}`
+  $("studynow").textContent = s.left ? `${s.left} ${s.left === 1 ? "run" : "runs"} to go. Now or next: ${say(s.next[0])}. Seed 1 is a pilot and decides nothing; seeds 2 to 4 are the real test.` : "Every planned run has finished."
+  $("studybars").replaceChildren(...models.map(m => {
+    const row = el("div", undefined, "duel"), who = el("div"), bars = el("div"), start = newest(m, "base")[0]
+    who.append(el("div", nice[m] || m), el("div", "kinds it practises", "soft small"))
+    for (const a of kinds) {
+      const rs = newest(m, a), v = rs.length ? 100 * mean(rs.map(r => r.practised.right)) : 0, b = el("div", undefined, "bar"), i = el("i")
+      i.style.cssText = `background:var(${tint[a]});width:${v * .5}%`
+      b.append(i, el("span", rs.length ? `${arms[a]}: ${v.toFixed(1)}%${a === "base" ? "" : ` (${start ? signed(v - 100 * start.practised.right) + ", " : ""}${rs[0].round < s.rounds ? `round ${rs[0].round} of ${s.rounds}` : rs.length > 1 ? `${rs.length} seeds` : "finished"})`}` : `${arms[a]}: no exam yet`)); bars.append(b)
+    }
+    row.append(who, bars); return row }))
+  const full = models.filter(m => newest(m, "base").length && s.arms.every(a => newest(m, a).some(r => r.round === s.rounds)))
+  const share = (r, g) => 100 * r.groups[g][0] / r.groups[g][1], gain = (g, a) => mean(full.map(m => mean(newest(m, a).map(r => share(r, g))) - share(newest(m, "base")[0], g)))
+  table("studywhere", ["Kinds of puzzle", "Lean", "Arithmetic", "Neither"], full.length ? [["lean only", "Only Lean can check most of it (fractions, bits, equations, dates)"], ["both", "Both can check it (other arithmetic)"], ["neither", "Neither can (logic, mazes, words)"]].map(([g, t]) => [[t, "l"], ...s.arms.map(a => signed(gain(g, a)))]) : [[["Shown once a model has finished all three versions", "l soft"], "–", "–", "–"]])
+  table("studyall", ["Model", "Version", "Seed", "Round", "Practised", "Never practised", "GSM8K", "False step in working", "Lessons", "From checking", "Minutes"], [...all].reverse().map(r => [[nice[r.model] || r.model, "l"], [arms[r.arm], "l"], r.seed || "–", r.round, pct(r.practised.right, 1), pct((r.guard.right * r.guard.n + r.unseen.right * r.unseen.n) / (r.guard.n + r.unseen.n), 1), pct(r.gsm8k?.right, 1), pct(r.practised.false_step, 1), r.pairs, r.pairs === undefined ? "–" : r.from_correction + r.from_steps, r.minutes]))
 }
 
 const names = {"granite-4.0-1b-round-20": "Granite 1B, trained", "granite-4.0-1b": "Granite 1B, original", "gemma-4-E2B-it": "Gemma 4 E2B", "LFM3-1.7B-QAD": "LFM3 1.7B",
@@ -183,14 +219,15 @@ function drawRace(race) {
   $("raceleft").replaceChildren(...left.map(([what, done, of]) => { const x = el("div", undefined, "left"), p = el("progress"); p.max = of; p.value = done; p.setAttribute("aria-label", what); x.append(el("span", what), el("span", `${done} of ${of}`, "soft"), p); return x }))
   // Accuracy is compared on the puzzles both ways have done, so a half-finished entry is not flattered or punished
   const duels = [[race.long, 200], [race.rows, race.of]].flatMap(([rows, of]) => rows.filter(x => x.mode === "think" && (rows === race.rows || two.includes(x.model))).map(x => ({x, y: find(rows, x.model, "lean"), of})))
-    .sort((a, b) => b.of - a.of || ((b.y || b.x)["right%"] - (a.y || a.x)["right%"]))
+    .sort((a, b) => b.of - a.of || b.x["right%"] - a.x["right%"])
   $("racebars").replaceChildren(...duels.map(({x, y, of}) => {
+    if (y && y.puzzles < x.puzzles) y = undefined, x = {...x, waiting: true}  // it does the answers with nothing to correct first, so a half-finished comparison misleads
     const row = el("div", undefined, "duel"), who = el("div"), bars = el("div"), alone = y ? y.alone : x["right%"]
     const bar = (v, sec, color) => { const b = el("div", undefined, "bar"), i = el("i"); i.style.cssText = `background:var(${color});width:${v * 0.55}%`; b.append(i, el("span", `${v}% right, ${sec == null ? "–" : sec.toFixed(1)} s an answer`)); return b }
-    who.append(el("div", short(x.model)), el("div", y && y.puzzles < x.puzzles ? `${y.puzzles} of ${of} compared` : `${x.puzzles} of ${of} puzzles`, "soft small"))
+    who.append(el("div", short(x.model)), el("div", `${x.puzzles} of ${of} puzzles`, "soft small"))
     bars.append(bar(alone, x.sec, "--a"))
     if (y) bars.append(bar(y["right%"], y.sec, "--b"), el("div", y.corrected ? `${y.corrected} ${y.corrected === 1 ? "answer" : "answers"} corrected: ${y.gained} became right, ${y.lost} became wrong.` : "No false steps found yet.", "soft small"))
-    else bars.append(el("div", x.model.startsWith("Ministral") ? "Too slow to include with correction" : "Not run with correction yet", "soft small"))
+    else bars.append(el("div", x.waiting ? "Correction is running; compared once it has finished" : x.model.startsWith("Ministral") ? "Too slow to include with correction" : "Not run with correction yet", "soft small"))
     row.append(who, bars)
     return row
   }))

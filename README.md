@@ -20,7 +20,15 @@ Granite 4.0 1B, after 20 rounds on the PC. The model never saw any of these puzz
 
 **The catch:** it got better at what it practises, not at reasoning in general. On kinds it never practises it lost 5 points, most of them in letter counting. That is why those kinds are always reported separately, and why the exam includes a guard against forgetting.
 
-**Correcting the working helps more.** Code reads each exact step in an answer (sums, remainders, algebra, dates), and when one is false it is put right and the model carries on from there. On 1,800 saved first tries that took it from 32.2% to 42.1%; simply trying again gave 33.0%. This is the model plus a checker, on kinds it practises, not the model alone. Corrected answers are also training material now; whether that teaches the model to stop making those mistakes is not known yet.
+**Correcting the working helps more.** Code reads each exact step in an answer (then sums, remainders, algebra and dates), and when one is false it is put right and the model carries on from there. On 1,800 saved first tries that took it from 32.2% to 42.1%; simply trying again gave 33.0%. This is the model plus a checker, on kinds it practises, not the model alone. Corrected answers are also training material now; whether that teaches the model to stop making those mistakes is not known yet.
+
+## The study
+
+**When does checking a small model's steps help it learn, and when doesn't it?** Several small models are each trained three times from the same start, on the same puzzles and with the same limit on lessons: once with every exact step checked and the verdict proved by Lean, once with only plain sums checked by code, and once with only the final answer marked. If checking is what helps, it should help most on puzzles whose steps can be checked.
+
+The predictions and the analysis were fixed before the first run. Nothing is accepted, rejected or left out by its score. The runs are still going, so there is no result yet; the [dashboard](https://pocket.giridharkannan.com) shows every exam as it happens. Seed 1 is a pilot, and seeds 2 to 4 decide.
+
+[study.py](study.py) runs it and [findings.py](findings.py) prints every planned comparison.
 
 ## Test your own models
 
@@ -97,6 +105,7 @@ It rests when the card is warm and whenever something fills the screen. To add a
 | [proof.py](proof.py) | Reads the steps in an answer, corrects them, and has Lean prove them |
 | [monitor.py](monitor.py), [dashboard.html](dashboard.html) | The live dashboard |
 | [compare2.py](compare2.py), [proof_trial.py](proof_trial.py), [mend_trial.py](mend_trial.py) | The experiments behind the numbers above |
+| [get.py](get.py), [study.py](study.py), [findings.py](findings.py) | The study: its models, its runs and its analysis |
 | `test_*.py` | The tests; run each with `uv run` |
 
 ## Licence
