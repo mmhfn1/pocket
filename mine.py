@@ -13,7 +13,7 @@ import argparse, ctypes, json, os, random, re, shutil, statistics, subprocess, s
 from concurrent.futures import ThreadPoolExecutor
 
 os.environ["USE_HUB_KERNELS"], os.environ["HF_HUB_OFFLINE"] = "0", "1"  # never fetch models or add-on code mid-run
-import report
+import link, report
 from bench import MODES
 from proof import claims, mend, prove
 from puzzles import TASKS, make, puzzle, right
@@ -488,6 +488,9 @@ def append(name, rec):
 
 def main(rounds):
     os.makedirs(RUN, exist_ok=True)
+    host = link.mini()
+    if host:
+        link.take(host)  # carry on from what the mini PC learnt while this one was off
     if os.name == "nt":  # no idle sleep while this runs; the screen may still turn off, and nothing changes in Settings
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
     state_file, log = os.path.join(RUN, "state.json"), os.path.join(RUN, "log.jsonl")
@@ -549,7 +552,10 @@ def main(rounds):
             loser, state["champion"] = state["champion"], f"round-{n}"
             state["trained"] = (state["trained"] + [puzzle(p)[1]["question"] for p in {p for p, *_ in best}])[-20000:]
             state["wins"], state["misses"], state["round"] = state["wins"] + 1, 0, n
+            state["learner"] = state["check"] = None  # what the mini PC was growing came from the old champion
             save("state.json", state)  # this line is the swap: a crash before or after it leaves a whole champion
+            if host:
+                link.give(host)
             check(brain, tok, n)
         else:
             state["misses"] += 1
@@ -574,6 +580,8 @@ def main(rounds):
         append("log.jsonl", rec)
         save("state.json", state)
         report.write(RUN)
+        if host:
+            link.give(host)
         print(json.dumps(rec), flush=True)
         rounds = None if rounds is None else rounds - 1
     brain.close()

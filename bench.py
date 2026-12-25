@@ -3,14 +3,15 @@
     python bench.py think models/race/*.gguf       # puzzles from problems.json (see puzzles.py); resumes
     python bench.py lean models/race/*.gguf        # the same reasoning again, with false steps corrected (needs proof.py)
 
-Another model already lives on that machine and has a job to do: it keeps running, and its work goes first.
+For your own models on your own machine, pocket.py does all of this in one step.
 """
 import argparse, contextlib, json, os, shlex, signal, subprocess, sys, time, urllib.request
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results.jsonl")
 THINK = os.path.join(os.path.dirname(OUT), "results-think.jsonl")
 PORT = 8099
-FLAGS = "-t 2 -c 4096 --parallel 1 --cache-ram 0 --reasoning off --reasoning-budget 0"  # as the other model there runs
+FLAGS = "-c 4096 --parallel 1 --cache-ram 0 --reasoning off --reasoning-budget 0 " + os.environ.get("LLAMA_ARGS", "")  # e.g. "-t 2" to use two cores
+NEIGHBOUR = os.environ.get("NEIGHBOUR", "")  # address of a llama.cpp server on this machine whose own work goes first, if there is one
 
 
 def get(url, timeout=5):
@@ -41,6 +42,8 @@ def memory_mb(pid):
 
 def neighbour(base):
     """(busy, latest task number) of the model that lives on this machine."""
+    if not base:
+        return False, None
     try:
         s = get(base + "/slots")[0]
         return bool(s.get("is_processing")), s.get("id_task")
@@ -109,6 +112,14 @@ def ask(question, mode):
             "gen_n": t["predicted_n"], "gen_ms": t["predicted_ms"], "err": None}
 
 
+def sane(name):
+    """False if this llama.cpp build and graphics card write garbage together, which would look like a very bad model."""
+    if "2" in (ask("What is 1 + 1?", "think")["text"] or ""):
+        return True
+    print(f'{name} skipped: it does not know what 1 + 1 is, so llama-server is probably writing garbage here. Try without the graphics card, by setting LLAMA_ARGS="--device none", or another llama.cpp build.', flush=True)
+    return False
+
+
 def post(path, body):
     req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", json.dumps(body).encode(), {"Content-Type": "application/json"})
     return get(req, timeout=600)
@@ -137,7 +148,7 @@ def corrected(question, row, most=8):
 def lean(models, problems):
     """Reuses each model's reasoning answers from the race; only those with a false step need the model again."""
     from proof import mend
-    base, asked = os.environ.get("NEIGHBOUR", "http://127.0.0.1:8087"), {p["id"]: p["question"] for p in problems}
+    base, asked = NEIGHBOUR, {p["id"]: p["question"] for p in problems}
     for path in models:
         name = os.path.basename(path)
         rows = [r for r in results(THINK) if r["model"] == name and r["id"] in asked and not r["err"]]
@@ -149,11 +160,12 @@ def lean(models, problems):
         with serve(path) as pid:
             if not pid:
                 continue
-            ask("What is 1 + 1?", "direct")
+            if not sane(name):  # also loads the weights into memory
+                continue
             for i, row in enumerate(todo, 1):
                 again = mend(row["text"] or "") is not None
                 if again and not wait_quiet(base):
-                    print("mini PC stayed busy or hot for 30 minutes, stopping; run again to resume")
+                    print("the machine stayed busy or hot for 30 minutes, stopping; run again to resume")
                     return
                 before = neighbour(base)
                 try:
@@ -169,7 +181,7 @@ def lean(models, problems):
 
 def think(models, problems, modes=tuple(MODES)):
     """Every puzzle twice per model: answered at once, and after brief thinking. Marked later on the PC."""
-    base = os.environ.get("NEIGHBOUR", "http://127.0.0.1:8087")
+    base = NEIGHBOUR
     done = {(r["model"], r["id"], r["mode"]) for r in results(THINK)}
     for path in models:
         name = os.path.basename(path)
@@ -179,10 +191,11 @@ def think(models, problems, modes=tuple(MODES)):
         with serve(path) as pid:
             if not pid:
                 continue
-            ask("What is 1 + 1?", "direct")  # warm-up: loads the weights into memory
+            if not sane(name):  # also loads the weights into memory
+                continue
             for i, (p, mode) in enumerate(todo, 1):
                 if not wait_quiet(base):
-                    print("mini PC stayed busy or hot for 30 minutes, stopping; run again to resume")
+                    print("the machine stayed busy or hot for 30 minutes, stopping; run again to resume")
                     return
                 before = neighbour(base)
                 try:

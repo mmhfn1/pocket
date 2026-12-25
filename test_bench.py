@@ -19,7 +19,7 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/completion":  # carries on well, but only from the corrected step
             good = body["prompt"] == "Q:7 * 8 = 56\n" and body["n_predict"] == 395
             return self.reply({"content": "Answer: 56" if good else "Answer: lost", "stop_type": "eos", "tokens_predicted": 4})
-        self.reply({"choices": [{"message": {"content": "Answer: 1"}}],
+        self.reply({"choices": [{"message": {"content": "!!!!!!!!" if "garbage" in " ".join(sys.argv) else "Answer: 2"}}],
                     "timings": dict(prompt_n=100, prompt_ms=1000, predicted_n=50, predicted_ms=5000)})
 
     def log_message(self, *a):
@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as d:  # the race with false steps corrected
     os.environ["LLAMA_SERVER"] = f'"{sys.executable.replace(os.sep, "/")}" "{os.path.abspath(__file__).replace(os.sep, "/")}"'
     idle = HTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=idle.serve_forever, daemon=True).start()
-    os.environ["NEIGHBOUR"] = f"http://127.0.0.1:{idle.server_port}"
+    bench.NEIGHBOUR = f"http://127.0.0.1:{idle.server_port}"
     was = dict(model="m.gguf", mode="think", cut=False, ms=2000, gen_n=20, err=None, shared=False, mem_mb=1)
     with open(bench.THINK, "w") as f:
         for i, text in (("a", "7 * 8 = 54\nAnswer: 54"), ("b", "7 * 8 = 56\nAnswer: 56")):
@@ -51,13 +51,13 @@ with tempfile.TemporaryDirectory() as d:  # the race with false steps corrected
     bench.THINK, bench.OUT = keep
 
 with tempfile.TemporaryDirectory() as d:
-    models = [os.path.join(d, n) for n in ("good.gguf", "broken.gguf")]
+    models = [os.path.join(d, n) for n in ("good.gguf", "broken.gguf", "garbage.gguf")]
     for m in models:
         open(m, "w").close()
     bench.THINK, bench.OUT = os.path.join(d, "think.jsonl"), os.path.join(d, "out.jsonl")
     for _ in range(2):  # the second run finds everything done
         bench.think(models, [{"id": "a", "question": "Q?"}])
     rows = bench.results(bench.THINK)
-    assert [(r["model"], r["mode"]) for r in rows] == [("good.gguf", "direct"), ("good.gguf", "think")], rows  # one that can't start is skipped
+    assert [(r["model"], r["mode"]) for r in rows] == [("good.gguf", "direct"), ("good.gguf", "think")], rows  # one that can't start, or writes garbage, is skipped
     assert rows[0]["ms"] == 6000 and not rows[0]["shared"], rows
 print("ok")

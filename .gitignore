@@ -10,3 +10,4 @@ mine.log
 tools/
 *.log
 *.tmp
+*.pid
