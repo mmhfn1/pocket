@@ -27,7 +27,7 @@ READ, WRITE = 38.0, 15.0  # tokens a second on the mini PC (Qwen3.5 0.8B, first 
 RANGES = {"lr": (1e-5, 1e-3), "tries": (2, 16), "temperature": (0.3, 1.2), "epochs": (1, 3), "puzzles": (100, 2400)}
 START = {"lr": 3e-5, "tries": 8, "temperature": 0.8, "epochs": 1, "puzzles": 1260}  # best found in compare.py and compare2.py
 WARM = 70  # degrees where naps begin; they grow with the heat, so the card settles in the mid to high 70s. Its own limit is 83
-VRAM = 0.21  # share of the card training may use: Windows also counts this against the PC's own 28 GB, so more starves other apps
+VRAM = 0.22  # share of the card training may use: Windows also counts this against the PC's own 28 GB, so more starves other apps
 BETA = 0.1  # how firmly pairs push, from the paper
 BLEND = 0.5  # share of each round's learning that is kept: whole steps forgot more than they taught (compare2.py)
 EXAM, HOLD, AT_ONCE, PORT = 770, 480, 48, 8098
@@ -246,7 +246,7 @@ def train(pairs, recipe, seed, addon, out):
     model.train()
     model.gradient_checkpointing_enable({"use_reentrant": False})  # Qwen3.5's word-by-word layers need over 24 GB without it
     core = model.get_base_model()
-    start = {n: p.detach().clone() for n, p in model.named_parameters() if p.requires_grad}
+    start = {n: p.detach().cpu().clone() for n, p in model.named_parameters() if p.requires_grad}  # off the card, which is near its share
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=recipe["lr"], weight_decay=0.0)
     ids = lambda text: tok(text, add_special_tokens=False).input_ids
     rows = [(ids(q), ids(good) + [tok.eos_token_id], ids(bad) + [tok.eos_token_id] * done)
@@ -282,6 +282,7 @@ def train(pairs, recipe, seed, addon, out):
         random.Random(seed).shuffle(order)
         for k, i in enumerate(order):
             q, good, bad = rows[i]
+            torch.cuda.empty_cache()  # pairs differ in length, and the scraps they leave would add up past VRAM's share
             g, b = score(q, good, bad)
             # Iterative reasoning preference optimisation (Pang et al. 2024): widen the gap between the better and the worse answer
             # from where it was at the start of the round, while still practising the better one
@@ -303,7 +304,7 @@ def train(pairs, recipe, seed, addon, out):
     with torch.no_grad():
         for n, p in model.named_parameters():
             if n in start:
-                p.copy_(torch.lerp(start[n], p, BLEND))
+                p.copy_(torch.lerp(start[n].to(p.device), p, BLEND))
     shutil.rmtree(out, ignore_errors=True)
     model.save_pretrained(out)
     average = statistics.mean(losses)
