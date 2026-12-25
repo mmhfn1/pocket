@@ -5,7 +5,8 @@
 """
 import argparse, ast, dataclasses, fractions, functools, json, re, statistics, sys, types
 
-sys.modules.setdefault("pycosat", types.ModuleType("pycosat"))  # needed only by zebra puzzles, see pyproject.toml
+for unused in ("pycosat", "cellpylib"):  # needed only by zebra puzzles and the game of life; neither installs easily everywhere
+    sys.modules.setdefault(unused, types.ModuleType(unused))
 import reasoning_gym
 from reasoning_gym.cognition.number_sequences import PatternRule
 from reasoning_gym.factory import CURRICULA, create_curriculum

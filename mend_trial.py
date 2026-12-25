@@ -39,7 +39,7 @@ if __name__ == "__main__":
     with open(os.path.join(mine.RUN, "answers-14400-checked.json")) as f:
         first = json.load(f)[::8]
     first = random.Random(5).sample(first, n)
-    tok = mine.AutoTokenizer.from_pretrained(mine.BASE)
+    tok = mine.tokenizer()
     hit = [r for r in first if mend(r["text"])]
     print(f"{n} puzzles, one try each: {sum(r['right'] for r in first)} right; {len(hit)} have a step to mend ({sum(r['right'] for r in hit)} of those right anyway)", flush=True)
     t = time.time()

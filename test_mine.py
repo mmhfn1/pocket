@@ -56,7 +56,7 @@ class Hand:  # carries on correctly from wherever it is
         return " so\nAnswer: 13", 9, 4, True
 
 
-tok = mine.AutoTokenizer.from_pretrained(mine.BASE)
+tok = mine.tokenizer()
 mine.live = lambda **k: None
 slip, fine = ("56 + 1218 = 1275\nAnswer: 12", 9, 9, True), ("56 + 1218 = 1274\nAnswer: 12", 9, 9, True)
 false = mine.flawed([p, p, "simple_equations:1:1"], [slip, slip, fine])
@@ -68,7 +68,7 @@ import importlib
 mine = importlib.reload(mine)
 shown = []
 mine.save = lambda name, value: shown.append(json.loads(json.dumps(value)))
-assert len(mine.answer(Fake(), mine.AutoTokenizer.from_pretrained(mine.BASE), [p] * 5, stage="x")) == 5
+assert len(mine.answer(Fake(), mine.tokenizer(), [p] * 5, stage="x")) == 5
 assert (shown[-1]["done"], shown[-1]["total"], shown[-1]["stage_wrote"], shown[-1]["used"]) == (5, 5, 20, {"read": 45, "wrote": 20})
 assert shown[-1]["samples"][0]["right"] and shown[-1]["samples"][0]["wanted"] == "13"
 

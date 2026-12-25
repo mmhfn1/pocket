@@ -13,8 +13,6 @@ import argparse, ctypes, json, os, random, re, shutil, statistics, subprocess, s
 from concurrent.futures import ThreadPoolExecutor
 
 os.environ["USE_HUB_KERNELS"], os.environ["HF_HUB_OFFLINE"] = "0", "1"  # never fetch models or add-on code mid-run
-from transformers import AutoTokenizer
-
 import report
 from bench import MODES
 from proof import claims, mend, prove
@@ -138,6 +136,11 @@ class Brain:
     def close(self):
         self.proc.kill()
         self.proc.wait(30)
+
+
+def tokenizer():
+    from transformers import AutoTokenizer  # not installed on the mini PC, which borrows the rest of this file
+    return AutoTokenizer.from_pretrained(BASE, padding_side="left")
 
 
 def prompts(tok, pids):
@@ -269,6 +272,13 @@ def learn(pairs, recipe, seed, addon, out):
     return said["loss"], said["tokens"]
 
 
+def push(g, b, was, words):
+    """Iterative reasoning preference optimisation (Pang et al. 2024): widen the gap between the better and the worse answer
+    from where it was at the start of the round, while still practising the better one."""
+    from torch.nn.functional import logsigmoid
+    return -logsigmoid(BETA * (g - b - was)) - g / words
+
+
 def train(pairs, recipe, seed, addon, out):
     """Carries on training the add-on (LoRA) in folder addon with pairs from choose(); saves it in out, plus the whole model in out.whole.
     All learning lives in that one add-on at full precision and is merged into a fresh copy of the base each time, so rounding
@@ -276,7 +286,7 @@ def train(pairs, recipe, seed, addon, out):
     import torch  # here, not at the top: the main process never needs it, and it is a big one to keep loaded
     from peft import LoraConfig, PeftModel, get_peft_model
     from transformers import AutoModelForCausalLM
-    tok = AutoTokenizer.from_pretrained(BASE, padding_side="left")
+    tok = tokenizer()
     torch.manual_seed(seed)
     torch.cuda.set_per_process_memory_fraction(VRAM)
     model = AutoModelForCausalLM.from_pretrained(BASE, dtype=torch.bfloat16, device_map={"": 0})  # straight to the card
@@ -325,9 +335,7 @@ def train(pairs, recipe, seed, addon, out):
             q, good, bad = rows[i]
             torch.cuda.empty_cache()  # pairs differ in length, and the scraps they leave would add up past VRAM's share
             g, b = score(q, good, bad)
-            # Iterative reasoning preference optimisation (Pang et al. 2024): widen the gap between the better and the worse answer
-            # from where it was at the start of the round, while still practising the better one
-            loss = -torch.nn.functional.logsigmoid(BETA * (g - b - before[i])) - g / len(good)
+            loss = push(g, b, before[i], len(good))
             (loss / 8).backward()
             losses.append(loss.item())
             gaps.append(float(g - b))
@@ -392,7 +400,10 @@ def better(old, new, old_guard, new_guard, reps=2000):
 
 def check(brain, tok, n):
     """The locked exam: same puzzles every time, never trained on, and never used to accept or reject anything."""
-    got = answer(brain, tok, LOCKED, stage="locked exam")
+    record(answer(brain, tok, LOCKED, stage="locked exam"), n)
+
+
+def record(got, n):
     marks = [(right(p, t), read / READ + wrote / WRITE, wrote) for p, (t, read, wrote, _) in zip(LOCKED, got)]
     kinds = {p.split(":")[0] for p in LOCKED}
     rec = {"round": n, "n": len(LOCKED), "right": round(share(marks), 3), "tokens": round(statistics.mean(m[2] for m in marks)),
@@ -490,7 +501,7 @@ def main(rounds):
         with open(log, encoding="utf-8") as f:
             history = [json.loads(l) for l in f][-12:]
     raced = [puzzle(p["id"])[1]["question"] for p in make(50, 1)]  # the race and the locked exam are never trained on
-    tok = AutoTokenizer.from_pretrained(BASE, padding_side="left")
+    tok = tokenizer()
     path = lambda name: os.path.join(RUN, name)  # a version is an add-on folder plus the .gguf made from it; "base" has no folder
     if not os.path.exists(path("base.gguf")):
         small_file(BASE, path("base.gguf"))

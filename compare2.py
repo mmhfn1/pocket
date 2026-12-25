@@ -56,7 +56,7 @@ def main():
     with open(path("state.json"), encoding="utf-8") as f:
         state = json.load(f)
     champ, levels = state["champion"], {**dict.fromkeys(PRACTICE, 0), **state["levels"]}
-    tok = AutoTokenizer.from_pretrained(BASE, padding_side="left")
+    tok = tokenizer()
     live(round="test", recipe=START, champion=champ, base=NAME, by="test", misses=state["misses"], round_started=time.time(), levels=levels, used=USED, trained=0, pairs=[])
     held = [puzzle(p["id"])[1]["question"] for p in make(50, 1)]
     ask = lambda ids: [puzzle(p)[1]["question"] for p in ids]

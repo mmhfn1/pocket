@@ -1,8 +1,11 @@
 [project]
-name = "pocket-evolution"
+name = "pocket"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["reasoning-gym==0.1.25", "torch==2.16.0+cu132", "transformers==5.27.1", "peft"]
+dependencies = ["reasoning-gym==0.1.25", "python-dateutil"]  # enough to test models and run the dashboard
+
+[project.optional-dependencies]
+train = ["torch==2.16.0+cu132", "transformers==5.27.1", "peft", "gguf"]  # the trainer in mine.py, which needs an NVIDIA card
 
 [tool.uv]
 package = false
