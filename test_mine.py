@@ -14,7 +14,7 @@ assert not yes(half, [slow] * 200 + [bad] * 100)                  # clearly more
 assert not yes(half, more, ok, [good] * 90 + [bad] * 10)          # better at what it practises, forgetting the rest: refused
 
 assert mine.clamp({"lr": 9, "tries": "4", "temperature": float("nan"), "junk": 1}) == {
-    "lr": 1e-3, "tries": 4, "temperature": 0.8, "epochs": 1, "puzzles": 600}
+    "lr": 1e-3, "tries": 4, "temperature": 0.8, "epochs": 1, "puzzles": 1260}
 os.environ["PROPOSER"] = f'"{sys.executable}" -c "print(\'Try {{\\\"tries\\\": 99}} please\')"'
 r, by = mine.propose(mine.START, [])
 assert r == {**mine.START, "tries": 16} and by != "random", (r, by)
@@ -39,6 +39,8 @@ assert pick(say(9), say(3), say(5), say(1, 7)) == [(5, 1, True)]                
 assert pick(say(5), say(1, 7), say(4, 7), say(6, 7), say(20, 7)) == [(5, 4, True), (5, 6, True)]  # the wrong ones nearest in length
 assert pick(say(3), say(4), say(9)) == [(4, 9, True)] and pick(say(3), say(3)) == []    # all right: middling beats rambling, else nothing
 assert pick(say(3), say(8, done=False)) == [(3, 8, False)] and pick(say(1, 7)) == []    # cut off counts as wrong; never solved is skipped
+luck = ("5 + 5 = 11" + " so" * 5 + "\nAnswer: 13", 9, 5, True)
+assert pick(luck, say(9), say(1, 7)) == [(9, 1, True)] and pick(luck, say(1, 7)) == []  # right by luck: neither praised nor blamed
 
 
 

@@ -21,4 +21,13 @@ assert right("simple_equations:1:0", "Answer: e = 13") and not right("simple_equ
 for evil in ("__import__('os').mkdir('pwned')", "9**9**9"):  # the library would run these
     assert not right("countdown:1:0", "Answer: " + evil)
 assert not os.path.exists("pwned")
+
+from puzzles import EXACT, slips
+for task in EXACT:  # marked by comparing text: the true answer passes, another puzzle's does not
+    a, b = puzzle(f"{task}:3:0")[1]["answer"], next(x for i in range(1, 50) if (x := puzzle(f"{task}:3:{i}")[1]["answer"]) != puzzle(f"{task}:3:0")[1]["answer"])
+    assert right(f"{task}:3:0", f"so\nAnswer: {a}") and not right(f"{task}:3:0", f"so\nAnswer: {b}") and not right(f"{task}:3:0", ""), task
+assert slips("98 * 13 = 1274, then 1274 - 56 = 1218.") == (2, 0) and slips("7 × 8 = 54") == (1, 1)
+assert slips("(2 + 3) * 4 = 20 and 10 / 3 = 3.33 and 1,000 + 5 = 1,005") == (3, 0)
+assert slips("x = 13, 3x + 5 = 20, 2 ** 9 = 7, 29 / 7 = 4 remainder 1, 5 + 6 * 2 = 12 + 5, 1/0 = 3") == (0, 0)  # not plain sums: ignored
+
 print("ok")

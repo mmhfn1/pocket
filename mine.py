@@ -17,23 +17,26 @@ from transformers import AutoTokenizer
 
 import report
 from bench import MODES
-from puzzles import TASKS, make, puzzle, right
+from puzzles import TASKS, make, puzzle, right, slips
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = os.environ.get("BASE_MODEL", "granite")  # a folder in models/; each base keeps its own history in run/
 BASE, RUN = os.path.join(HERE, "models", NAME), os.path.join(HERE, "run", NAME)
 RULE, LIMIT = MODES["think"]
 READ, WRITE = 38.0, 15.0  # tokens a second on the mini PC (Qwen3.5 0.8B, first trial); turns token counts into its time
-RANGES = {"lr": (1e-5, 1e-3), "tries": (2, 16), "temperature": (0.3, 1.2), "epochs": (1, 3), "puzzles": (100, 1200)}
-START = {"lr": 3e-5, "tries": 8, "temperature": 0.8, "epochs": 1, "puzzles": 600}  # best of four in compare.py
+RANGES = {"lr": (1e-5, 1e-3), "tries": (2, 16), "temperature": (0.3, 1.2), "epochs": (1, 3), "puzzles": (100, 2400)}
+START = {"lr": 3e-5, "tries": 8, "temperature": 0.8, "epochs": 1, "puzzles": 1260}  # best found in compare.py and compare2.py
 WARM = 70  # degrees where naps begin; they grow with the heat, so the card settles in the mid to high 70s. Its own limit is 83
 VRAM = 0.21  # share of the card training may use: Windows also counts this against the PC's own 28 GB, so more starves other apps
 BETA = 0.1  # how firmly pairs push, from the paper
-EXAM, AT_ONCE, PORT = 500, 48, 8098
+BLEND = 0.5  # share of each round's learning that is kept: whole steps forgot more than they taught (compare2.py)
+EXAM, HOLD, AT_ONCE, PORT = 770, 480, 48, 8098
 TOOLS = os.path.join(HERE, "tools")
 PRACTICE = (*TASKS, "acre", "binary_alternation", "chain_sum", "decimal_arithmetic", "decimal_chain_sum",
-            "fraction_simplification", "largest_island", "maze", "path_star", "products", "simple_geometry")
-GUARD = ("lcm", "number_format", "power_function", "syllogism")  # never practised, but in every round's exam to catch forgetting
+            "fraction_simplification", "largest_island", "maze", "path_star", "products", "simple_geometry", "aiw", "bitwise_arithmetic", "count_bits",
+            "count_primes", "number_filtering", "rotten_oranges", "spell_backward", "string_insertion", "word_sequence_reversal")
+GUARD = ("lcm", "number_format", "power_function", "syllogism", "color_cube_rotation", "complex_arithmetic", "number_sorting",
+         "prime_factorization")  # never practised, but in every round's exam to catch forgetting
 UNSEEN = ("coin_flip", "gcd", "base_conversion", "letter_counting")  # kinds it never trains on: is it smarter, or just drilled?
 LOCKED = [p["id"] for p in make(50, 1)] + [f"{t}:1:{i}" for t in UNSEEN for i in range(50)]
 
@@ -191,10 +194,13 @@ def small_file(folder, out):
 def choose(tries, got):
     """[(puzzle, better answer, worse answer, whether the worse one finished)] to learn from. A right answer beats the wrong
     ones nearest to it in length, so that length itself is not what gets taught: that made answers so short they went wrong.
-    When every try was right, a middling answer beats one that rambles. Puzzles never solved teach nothing."""
+    When every try was right, a middling answer beats one that rambles. Puzzles never solved teach nothing, nor do right answers
+    whose working has a wrong sum in it: those got there by luck."""
     by, out = {}, []
     for p, (text, _, wrote, done) in zip(tries, got):
-        by.setdefault(p, []).append((wrote, text, done, done and right(p, text)))
+        ok = done and right(p, text)
+        if not (ok and slips(text)[1]):
+            by.setdefault(p, []).append((wrote, text, done, ok))
     for p, all_ in by.items():
         good, bad = sorted(a for a in all_ if a[3]), [a for a in all_ if not a[3]]
         if not good:
@@ -240,6 +246,7 @@ def train(pairs, recipe, seed, addon, out):
     model.train()
     model.gradient_checkpointing_enable({"use_reentrant": False})  # Qwen3.5's word-by-word layers need over 24 GB without it
     core = model.get_base_model()
+    start = {n: p.detach().clone() for n, p in model.named_parameters() if p.requires_grad}
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=recipe["lr"], weight_decay=0.0)
     ids = lambda text: tok(text, add_special_tokens=False).input_ids
     rows = [(ids(q), ids(good) + [tok.eos_token_id], ids(bad) + [tok.eos_token_id] * done)
@@ -293,6 +300,10 @@ def train(pairs, recipe, seed, addon, out):
                 live(stage="learning", done=step["step"], total=steps, started=t0, trained=used, samples=[], **named)
                 opt.step()
                 opt.zero_grad(set_to_none=True)
+    with torch.no_grad():
+        for n, p in model.named_parameters():
+            if n in start:
+                p.copy_(torch.lerp(start[n], p, BLEND))
     shutil.rmtree(out, ignore_errors=True)
     model.save_pretrained(out)
     average = statistics.mean(losses)
@@ -389,7 +400,7 @@ def propose(recipe, history):
 
 def seeds(n):
     """(exam seed, training seed) for round n. reasoning-gym builds puzzle i from seed + i, so seeds must sit further apart
-    than the 1,000 puzzles each can give, or rounds share puzzles."""
+    than the 1,000 of each kind a round can use, or rounds share puzzles."""
     return 1_000_000 + 20_000 * n, 1_010_000 + 20_000 * n
 
 
@@ -431,6 +442,7 @@ def main(rounds):
     if os.path.exists(state_file):
         with open(state_file, encoding="utf-8") as f:
             state = json.load(f)
+        state["levels"] = {**dict.fromkeys(PRACTICE, 0), **state["levels"]}  # kinds added since it was saved
     history = []
     if os.path.exists(log):
         with open(log, encoding="utf-8") as f:
@@ -454,7 +466,7 @@ def main(rounds):
         live(stage="making puzzles", round=n, recipe=r, champion=state["champion"], base=NAME, by=state["by"], misses=state["misses"],
              total=0, samples=[], pairs=[], trained=0, round_started=t0, levels=state["levels"])
         test = fresh(EXAM, seeds(n)[0], state["levels"], state["trained"] + raced)
-        guard = fresh(200, seeds(n)[0], {}, raced, GUARD)
+        guard = fresh(HOLD, seeds(n)[0], {}, raced, GUARD)
         asked = [puzzle(p)[1]["question"] for p in test]
         dig = fresh(r["puzzles"], seeds(n)[1], state["levels"], raced + asked)
         tries = [p for p in dig for _ in range(r["tries"])]

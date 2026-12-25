@@ -3,7 +3,7 @@
     python puzzles.py make --each 4 > problems.json     # copy to the mini PC, then: python bench.py think <models>
     python puzzles.py score results-think.jsonl         # marks the answers and prints the league table
 """
-import argparse, dataclasses, functools, json, re, statistics, sys, types
+import argparse, ast, dataclasses, fractions, functools, json, re, statistics, sys, types
 
 sys.modules.setdefault("pycosat", types.ModuleType("pycosat"))  # needed only by zebra puzzles, see pyproject.toml
 import reasoning_gym
@@ -27,6 +27,10 @@ PatternRule.apply = _bounded
 # Marking regenerates each puzzle from its seed, so only types that repeat exactly belong here (list_functions does not).
 TASKS = ("countdown", "knights_knaves", "family_relationships", "number_sequence", "simple_equations",
          "calendar_arithmetic", "basic_arithmetic", "leg_counting", "time_intervals", "gsm_symbolic")
+
+# One right answer each, so they are marked by comparing text: some of the library's own markers run the answer as code
+EXACT = ("aiw", "bitwise_arithmetic", "color_cube_rotation", "complex_arithmetic", "count_bits", "count_primes", "number_filtering",
+         "number_sorting", "prime_factorization", "rotten_oranges", "spell_backward", "string_insertion", "word_sequence_reversal")
 
 
 @functools.lru_cache(200)
@@ -61,13 +65,51 @@ def final_answer(text):
     return line.strip(" *$`").rstrip(".").strip(" *$`")
 
 
+def plain(text):
+    """Only what matters in an answer: its words and numbers, in order. 4.0 is 4; quotes, brackets and commas are layout."""
+    words = re.findall(r"[+-]?\d+(?:\.\d+)?(?![\w])|\w+|[-+/#]", str(text).lower().replace("×", " ").replace("*", " "))
+    return [re.sub(r"^\+|\.0+$", "", w) if len(w) > 1 else w for w in words]
+
+
 def right(pid, text):
     d, entry = puzzle(pid)
+    if pid.split(":")[0] in EXACT:
+        said = final_answer(text)
+        return bool(said) and plain(said) == plain(entry["answer"])
     said = re.sub(r"(?<=\d),(?=\d{3})", "", final_answer(text))
     tries = {said, said + ".", *(x.strip() for x in said.split("="))}  # "x = 13" is the same answer as "13"
     if pid.startswith("countdown"):  # its marker runs the answer as Python, so only short plain arithmetic may reach it
         tries = {t for t in tries if len(t) < 200 and re.fullmatch(r"[\d\s+\-*/().]+", t) and "**" not in t and "//" not in t}
     return any(t and d.score_answer(t, entry) >= 0.99 for t in tries)
+
+
+def _sum(node):
+    """The value of plain arithmetic, exactly. Anything else raises."""
+    if isinstance(node, ast.BinOp):
+        a, b = _sum(node.left), _sum(node.right)
+        return {ast.Add: lambda: a + b, ast.Sub: lambda: a - b, ast.Mult: lambda: a * b, ast.Div: lambda: a / b}[type(node.op)]()
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        return -_sum(node.operand)
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return fractions.Fraction(str(node.value))
+    raise ValueError
+
+
+def slips(text):
+    """(sums worked out in the text, how many are wrong). Only plain sums like 98 * 13 = 1274; rounding is forgiven."""
+    text = re.sub(r"(?<=\d),(?=\d{3})", "", re.sub(r"\\times|\\cdot|×", "*", text).replace("÷", "/").replace("−", "-"))
+    seen = wrong = 0
+    for m in re.finditer(r"(?<![\w.+\-*/^=)(%])[ ]*((?:[-(]*\d[\d.]*[ )]*[+\-*/][ ]*)+[-(]*\d[\d.]*\)*) *= *(-?\d+(?:\.(\d+))?)(?![\w^(]| *[+\-*/(^]| *R| *rem)", text):
+        left, said, places = m[1], fractions.Fraction(m[2]), len(m[3] or "")
+        if re.search(r"[+\-*/^(]\s*$", text[:m.start()]) or len(left) > 200:  # the tail end of something longer
+            continue
+        try:
+            true = _sum(ast.parse(left.strip(), mode="eval").body)
+        except (SyntaxError, ValueError, KeyError, ZeroDivisionError):
+            continue
+        seen += 1
+        wrong += abs(true - said) >= fractions.Fraction(1, 10**places) if true.denominator > 1 else true != said
+    return seen, wrong
 
 
 def table(rows):
