@@ -3,7 +3,7 @@
     python puzzles.py make --each 4 > problems.json     # copy to the mini PC, then: python bench.py think <models>
     python puzzles.py score results-think.jsonl         # marks the answers and prints the league table
 """
-import argparse, ast, dataclasses, fractions, functools, json, re, statistics, sys, types
+import argparse, ast, dataclasses, fractions, functools, json, os, re, statistics, sys, types
 
 for unused in ("pycosat", "cellpylib"):  # needed only by zebra puzzles and the game of life; neither installs easily everywhere
     sys.modules.setdefault(unused, types.ModuleType(unused))
@@ -45,10 +45,18 @@ def dataset(task, seed, level=None):
     return reasoning_gym.create_dataset(task, **{**conf, "seed": seed, "size": 1000})
 
 
+@functools.lru_cache(1)
+def gsm8k():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "gsm8k-test.jsonl"), encoding="utf-8") as f:
+        return [{"question": r["question"], "answer": r["answer"].split("####")[1].strip().replace(",", "")} for r in map(json.loads, f)]
+
+
 @functools.lru_cache(5000)
 def puzzle(pid):
     """An id is task:seed:number, plus :level when it isn't the default difficulty."""
     task, seed, i, *level = pid.split(":")
+    if task == "gsm8k":  # a standard outside test, see study.py
+        return None, gsm8k()[int(i)]
     d = dataset(task, int(seed), int(level[0]) if level else None)
     return d, d[int(i)]
 
@@ -74,6 +82,9 @@ def plain(text):
 
 def right(pid, text):
     d, entry = puzzle(pid)
+    if pid.startswith("gsm8k:"):  # the last number in the final answer, whatever unit surrounds it
+        said = re.findall(r"-?\d+(?:\.\d+)?", re.sub(r"(?<=\d),(?=\d{3})", "", final_answer(text)))
+        return bool(said) and float(said[-1]) == float(entry["answer"])
     if pid.split(":")[0] in EXACT:
         said = final_answer(text)
         return bool(said) and plain(said) == plain(entry["answer"])

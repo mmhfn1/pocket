@@ -10,7 +10,7 @@ import json, os, shutil, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = os.environ.get("BASE_MODEL", "granite")
-RUN, FEED = os.path.join(HERE, "run", NAME), os.path.join(HERE, "run", "pc.json")
+RUN, FEED = os.path.join(HERE, "run", os.environ.get("RUN_NAME", NAME)), os.path.join(HERE, "run", "pc.json")
 THEIRS = "pocket-evolution"  # the project's folder there, and its run folder in it
 SHARED = ("log.jsonl", "checks.jsonl", "samples.jsonl", "steps.jsonl", "first-answers.json")
 SSH = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
@@ -59,7 +59,8 @@ def fed():
 
 
 def pc_training():
-    return fed() is not None
+    """Whether the PC is teaching the model this machine also teaches. The study's models are its own, so nothing waits for those."""
+    return bool((fed() or {"own": False}).get("own", True))
 
 
 def receive():
@@ -80,9 +81,14 @@ def gpu():
         return {}
 
 
+def more():
+    """study.py puts its results here."""
+    return {}
+
+
 def now(card=True):
     steps = rows(os.path.join(RUN, "steps.jsonl"))
-    return {"live": loads(read(os.path.join(RUN, "live.json"))), "machine": gpu() if card else {}, "steps": [s for s in steps if s["round"] == steps[-1]["round"]] if steps else []}
+    return {**more(), "live": loads(read(os.path.join(RUN, "live.json"))), "machine": gpu() if card else {}, "steps": [s for s in steps if s["round"] == steps[-1]["round"]] if steps else []}
 
 
 def feed(host):
