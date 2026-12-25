@@ -1,5 +1,5 @@
 """Checks the model's working step by step, with proofs. claims() finds the steps in an answer that say something exact (sums,
-divisions with remainders, algebra, dates, common divisors) and writes each as a Lean proposition. prove() has Lean's kernel
+divisions with remainders, algebra, dates, common divisors, comparisons, primes, bits, clock times) and writes each as a Lean proposition. prove() has Lean's kernel
 prove each one, or prove its opposite. The model writes ordinary words; it never has to know Lean.
 
 The model's own text never reaches Lean, which can run programs: only numbers and symbols rebuilt here do.
@@ -16,6 +16,7 @@ HEAD = """def weekday (y m d : Nat) : Nat :=  -- 0 is Monday; days counted from 
   let a := if m ≤ 2 then y - 1 else y
   let k := (m + 9) % 12
   (365 * a + a / 4 - a / 100 + a / 400 + (153 * k + 2) / 5 + d + 1) % 7
+def isPrime (n : Nat) : Bool := 2 ≤ n && (List.range 100).all fun k => k < 2 || n ≤ k || n % k != 0  -- for n below 10000
 """
 
 NUMBER = r"(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?|\.\d+)"
@@ -173,9 +174,64 @@ def sums(line):
                 continue
 
 
-def claims(text, question=""):
-    """[(Lean proposition, is it true?)] for every exact step in an answer, in order, each once."""
-    found, text = [], tidy(text)
+PLAIN = r"(?<![\w.,])-?\d+(?:\.\d+)?(?![\d,]*\d)"
+FACTS = {
+    "than": re.compile(rf"({PLAIN}) is (?:also )?(?P<said>less|smaller|lower|greater|larger|bigger|higher) than ({PLAIN})(?!\s*[-+*/×÷^%])", re.I),
+    "prime": re.compile(r"(?<![\w.,/*+-])(\d{1,4})(?: is |: )(?P<said>(?:a |not a |not )?prime)\b(?! fact)", re.I),
+    "divides": re.compile(r"(?<![\w.,/*+-])(\d+) (?P<said>is(?: not)? divisible) by (\d+)\b(?!,? *(?:and|or|,) *\d|\.\d)", re.I),
+    "divisors": re.compile(r"(?<![\w.,/*+-])(\d+): Divisible by (?P<said>\d+(?:(?:,? and |, )\d+)*)\b(?!\.\d)", re.I),
+    "bits": re.compile(r"(?<![\w.])(0x[0-9a-f]+|\d+) *(>>|<<|&|\|) *(0x[0-9a-f]+|\d+) *= *(?P<said>0x[0-9a-f]+|\d+)\b(?!\s*[-+*/>&<|^.]\s*\w)", re.I),
+    "binary": re.compile(r"(?:binary (?:representation|form) of |)(?<![\w.,])(\d+)(?: in binary)? is:? *\**(?P<said>[01]{3,})\b(?![.,]\d)", re.I),
+    "clock": re.compile(r"from (\d\d?):(\d\d) to (\d\d?):(\d\d)(?!:)(?: is|:| =) (?P<said>(\d+) hours?(?:,? and |,? )(\d+) minutes?)(?!,? (?:and )?\d)", re.I)}
+UNSURE = re.compile(r"\b(?:if|whether|assume|suppose|check|unless|which|not all)\b|\?", re.I)
+
+
+def facts(line):
+    """(match, what it should have said or None, proposition, is it true?) for exact statements that are not equations."""
+    if UNSURE.search(line):
+        return
+    for kind, pattern in FACTS.items():
+        for m in pattern.finditer(line):
+            said, g = m["said"], m.groups()
+            if re.search(r"[\w).].*[-+*/×÷^=]\s*$", re.sub(r"^\s*\d+[.)]\s", "", line[:m.start()])) or max(map(len, g)) > 60:  # the tail end of something longer
+                continue
+            if kind == "than":
+                a, b, less = Fraction(g[0]), Fraction(g[2]), said.lower() in ("less", "smaller", "lower")
+                put = lambda x: f"({x.numerator} / {x.denominator} : Rat)"
+                yield m, None if a == b else "less" if a < b else "greater", f"{put(a)} < {put(b)}" if less else f"{put(b)} < {put(a)}", a < b if less else a > b
+            elif kind == "prime":
+                n, no = int(g[0]), "not" in said.lower()
+                yes = n > 1 and all(n % k for k in range(2, int(n**0.5) + 1))
+                yield m, "prime" if yes else "not prime", f"isPrime {n} = {'false' if no else 'true'}", yes != no
+            elif kind == "divides" and int(g[2]):
+                no, holds = " not " in said, int(g[0]) % int(g[2]) == 0
+                yield m, "is divisible" if holds else "is not divisible", f"({g[0]} : Nat) % {int(g[2])} {'≠' if no else '='} 0", holds != no
+            elif kind == "divisors":
+                every = [int(x) for x in re.findall(r"\d+", said)]
+                if all(every):
+                    yield m, None, " ∧ ".join(f"({int(g[0])} : Nat) % {x} = 0" for x in every), all(int(g[0]) % x == 0 for x in every)
+            elif kind == "bits":
+                a, b, c = (int(x, 16 if x[:2].lower() == "0x" else 10) for x in (g[0], g[2], said))
+                if g[1] in (">>", "<<") and b > 64:
+                    continue
+                true = {">>": lambda: a >> b, "<<": lambda: a << b, "&": lambda: a & b, "|": lambda: a | b}[g[1]]()
+                sign = {">>": ">>>", "<<": "<<<", "&": "&&&", "|": "|||"}[g[1]]
+                yield m, hex(true) if said[:2].lower() == "0x" else str(true), f"(({a} : Nat) {sign} {b}) = {c}", true == c
+            elif kind == "binary" and ("binary" in line[:m.end()].lower()):
+                yield m, f"{int(g[0]):b}", f"(0b{said} : Nat) = {int(g[0])}", int(said, 2) == int(g[0])
+            elif kind == "clock":
+                h, mi, h2, mi2 = map(int, g[:4])
+                if max(h, h2) < 24 and max(mi, mi2) < 60:
+                    start, end, took = h * 60 + mi, h2 * 60 + mi2, int(g[5]) * 60 + int(g[6])
+                    true = (end - start) % 1440
+                    yield m, f"{true // 60} hours and {true % 60} minutes", f"(({end} + 1440 - {start}) % 1440 : Nat) = {took}", true == took
+
+
+def claims(text, question="", wide=True):
+    """[(Lean proposition, is it true?)] for every exact step in an answer, in order, each once. Not wide: plain sums only."""
+    if not wide:
+        return list(dict.fromkeys(c[:2] for line in tidy(text).splitlines() for c in sums(line)))
+    found, text = [f[2:] for line in text.splitlines() for f in facts(line)], tidy(text)
     for line in text.splitlines():
         rest = line
         for m in re.finditer(r"(?<![\d.*/+^-])(\d+) */ *(\d+) *(?:=|is|gives(?: a quotient of)?|equals) *(\d+)[ ,;(:]*(?:with )?(?:and )?(?:a )?(?:remainder|rem\b|R\b)(?: of| is| =|:)* *(\d+)", line, re.I):
@@ -250,31 +306,36 @@ def show(x, like):
     return f"{float(x):.{places}f}" if places else None
 
 
-def mend(text):
-    """(the text up to its first false step with that step put right, the claim that was false), or None. The rest of the
-    answer is dropped, because it was built on the mistake."""
+def mend(text, wide=True):
+    """(the text up to its first false step with that step put right, the claim that was false, where that step ended), or None.
+    The rest of the answer is dropped, because it was built on the mistake."""
     at = 0
     for line in text.splitlines(keepends=True):
         spots = [(m.end(), "sum", m) for m in re.finditer(r"[=≈]\s*\$?(-?\d[\d,]*(?:\.\d+)?)(?![\d.,]*\d)(?!\s*[%*/+×÷^(]|\s+-)", line)]
-        spots += [(m.end(), "rem", m) for m in re.finditer(r"(\d+)[ ,;(:]*(?:with )?(?:and )?(?:a )?(?:remainder|rem|R)(?: of| is| =|:)* *(\d+)", line, re.I)]
-        spots += [(m.end(), "day", m) for m in re.finditer("|".join(DAYS), line, re.I)]
+        if wide:
+            spots += [(f[0].end(), "fact", f) for f in facts(line) if not f[3]]
+        spots += [(m.end(), "rem", m) for m in re.finditer(r"(\d+)[ ,;(:]*(?:with )?(?:and )?(?:a )?(?:remainder|rem|R)(?: of| is| =|:)* *(\d+)", line, re.I) if wide]
+        spots += [(m.end(), "day", m) for m in re.finditer("|".join(DAYS), line, re.I) if wide]
         for end, kind, m in sorted(spots, key=lambda s: s[0]):
             if kind == "sum" and re.match(r"[ ,;(:]*(?:with |and |a )*(?:remainder|rem\b|R\b)", line[end:], re.I):
                 continue
             tail = re.match(r"[^\w\-+*/=]{0,2}", line[end:])[0]  # so that the model does not go on adding digits
+            if kind == "fact":
+                m, good, *claim = m
+                return (text[:at + m.start("said")] + good + line[m.end("said"):m.end()] + tail, tuple(claim), at + end + len(tail)) if good else None
             if kind == "sum":
                 false = [c for c in sums(tidy(line[:end])) if not c[1]]
                 if false:
                     good = show(false[-1][2], m[1].replace(",", ""))
-                    return (text[:at + m.start(1)] + good + tail, false[-1][:2]) if good else None
+                    return (text[:at + m.start(1)] + good + tail, false[-1][:2], at + end + len(tail)) if good else None
             else:
                 false = [c for c in claims(line[:end]) if not c[1] and (c[0].startswith("weekday") if kind == "day" else ": Nat) = " in c[0])]
                 if false and kind == "day":
                     y, mo, d = map(int, re.findall(r"\d+", false[-1][0])[:3])
-                    return text[:at + m.start()] + DAYS[datetime.date(y, mo, d).weekday()].capitalize() + tail, false[-1]
+                    return text[:at + m.start()] + DAYS[datetime.date(y, mo, d).weekday()].capitalize() + tail, false[-1], at + end + len(tail)
                 if false:
                     a, b = map(int, re.findall(r"\d+", false[-1][0])[:2])
-                    return text[:at + m.start(1)] + f"{a // b}" + line[m.end(1):m.start(2)] + f"{a % b}" + tail, false[-1]
+                    return text[:at + m.start(1)] + f"{a // b}" + line[m.end(1):m.start(2)] + f"{a % b}" + tail, false[-1], at + end + len(tail)
         at += len(line)
     return None
 

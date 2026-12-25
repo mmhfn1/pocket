@@ -29,4 +29,20 @@ text = "7 * 8 = 54\n306 / 2 = 153 remainder 0\n10 / 3 = 3.33\nOctober 1, 2022 is
 got = claims(text, Q)
 assert len(got) == 8 and all(prove(got).values()), prove(got)
 assert not any(prove([(p, not t) for p, t in got if not p.startswith("∀")]).values())  # a wrong verdict is never confirmed
+# statements that are not equations: (text, true?, how it should read once mended)
+for text, ok, mended in [
+        ("-49.7 is less than -28, so out", True, None), ("-59 is greater than -28, so in", False, "-59 is less than -28"),
+        ("- 211: Prime.", True, None), ("- 209: Prime.", False, "- 209: not prime"), ("91 is not prime", True, None), ("97 is not a prime", False, "97 is prime"),
+        ("205: Divisible by 5 and 41. Not prime", True, None), ("207: Divisible by 3 and 11.", False, None), ("221 is divisible by 7", False, "221 is not divisible by 7"),
+        ("0xdb91 >> 0x1 = 0xdb8", False, "0xdb91 >> 0x1 = 0x6dc8"), ("12 & 10 = 8", True, None),
+        ("The binary representation of 866 is 1101100010", True, None), ("866 in binary is 11011000110.", False, "866 in binary is 1101100010"),
+        ("From 18:40 to 21:28 is 2 hours and 48 minutes.", True, None), ("From 18:40 to 21:28 is 3 hours and 8 minutes.", False, "From 18:40 to 21:28 is 2 hours and 48 minutes")]:
+    got = claims(text)
+    assert [c[1] for c in got] == [ok], (text, got)
+    assert all(prove(got).values()), (text, got)
+    fixed = mend(text)
+    assert (fixed is None) if mended is None else fixed[0].rstrip(". ,") == mended, (text, fixed)
+    assert fixed is None or not mend(fixed[0]) and text[:fixed[2]].startswith(text[:10])
+assert not claims("Check if 209 is prime") and not claims("5 + 3 is less than 4") and not claims("2 is a prime factor")
+assert claims("3 + 4 = 8 and 9 is less than 2", wide=False) == claims("3 + 4 = 8") and mend("9 is less than 2", wide=False) is None
 print("ok")
