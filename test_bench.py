@@ -1,0 +1,50 @@
+"""End-to-end check with a fake model server. Run: python test_bench.py"""
+import json, os, sys, tempfile, threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class H(BaseHTTPRequestHandler):
+    def reply(self, o):
+        b = json.dumps(o).encode()
+        self.send_response(200), self.send_header("Content-Length", str(len(b))), self.end_headers(), self.wfile.write(b)
+
+    def do_GET(self):
+        self.reply([{"is_processing": False, "id_task": 1}])
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/apply-template":
+            return self.reply({"prompt": "Q:"})
+        if self.path == "/tokenize":
+            return self.reply({"tokens": body["content"].split()})
+        if self.path == "/completion":  # carries on well, but only from the corrected step
+            good = body["prompt"] == "Q:7 * 8 = 56\n" and body["n_predict"] == 395
+            return self.reply({"content": "Answer: 56" if good else "Answer: lost", "stop_type": "eos", "tokens_predicted": 4})
+        self.reply({"choices": [{"message": {"content": "Answer: 1"}}],
+                    "timings": dict(prompt_n=100, prompt_ms=1000, predicted_n=50, predicted_ms=5000)})
+
+    def log_message(self, *a):
+        pass
+
+
+if "--port" in sys.argv:  # acting as llama-server
+    if "broken" in sys.argv[sys.argv.index("-m") + 1]:
+        sys.exit(1)
+    HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), H).serve_forever()
+
+import bench
+
+with tempfile.TemporaryDirectory() as d:
+    os.environ["LLAMA_SERVER"] = f'"{sys.executable.replace(os.sep, "/")}" "{os.path.abspath(__file__).replace(os.sep, "/")}"'
+    idle = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=idle.serve_forever, daemon=True).start()
+    os.environ["NEIGHBOUR"] = f"http://127.0.0.1:{idle.server_port}"
+    models = [os.path.join(d, n) for n in ("good.gguf", "broken.gguf")]
+    for m in models:
+        open(m, "w").close()
+    bench.THINK, bench.OUT = os.path.join(d, "think.jsonl"), os.path.join(d, "out.jsonl")
+    for _ in range(2):  # the second run finds everything done
+        bench.think(models, [{"id": "a", "question": "Q?"}])
+    rows = bench.results(bench.THINK)
+    assert [(r["model"], r["mode"]) for r in rows] == [("good.gguf", "direct"), ("good.gguf", "think")], rows  # one that can't start is skipped
+    assert rows[0]["ms"] == 6000 and not rows[0]["shared"], rows
+print("ok")
