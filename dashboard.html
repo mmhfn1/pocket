@@ -194,7 +194,7 @@ function drawPC(p) {
   $("pc").hidden = !p
   if (!p) return
   const n = (v, unit) => v === null || v === undefined ? "–" : Math.round(v) + unit, gb = v => (v / 2 ** 30).toFixed(1)
-  $("pcstate").textContent = p.why ? `Paused to protect the PC: ${p.why.replace(" C", "°C")}. It carries on by itself.` : `${p.gentle ? "Running on the processor's slower, cooler cores to bring the heat down." : "Running at full speed."} It moves to those cores at ${p.warm}°C, and pauses if the processor reaches ${p.hot}°C or the graphics card ${p.gpu_hot}°C until they have cooled.`
+  $("pcstate").textContent = p.why ? `Paused to protect the PC: ${p.why.replace(" C", "°C")}. It carries on by itself.` : `${p.gentle ? "Running on the processor's slower, cooler cores to bring the heat down." : "Running at full speed."} The work moves to cooler cores at ${p.warm}°C, and pauses if the processor reaches ${p.hot}°C or the graphics card ${p.gpu_hot}°C until they have cooled.`
   $("pcstate").className = p.why ? "small bad" : "small soft"
   $("pctiles").replaceChildren(...[["Processor", n(p.cpu, "°C")], ["Processor in use", n(p.cpu_busy, "%")], ["Processor power", n(p.cpu_watts, " W")], ["Graphics card", n(p.gpu, "°C")], ["Card in use", n(p.gpu_busy, "%")], ["Card power", n(p.gpu_watts, " W")],
     ["Card memory", p.gpu_all ? `${(p.gpu_used / 1024).toFixed(1)} of ${Math.round(p.gpu_all / 1024)} GB` : "–"], ["Memory", `${gb(p.memory_used)} of ${gb(p.memory_all)} GB`], ["Disk free", n(p.disk, " GB")], ["Pauses since it started", p.pauses]].map(([k, v]) => { const x = el("div"); x.append(el("span", k, "soft small"), el("b", v)); return x }))
