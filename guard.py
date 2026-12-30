@@ -10,6 +10,7 @@ power cut."""
 import collections, csv, ctypes, glob, os, shutil, subprocess, sys, threading, time
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy otherwise sets aside 0.7 GB in every process, for threads nobody uses
+os.environ.setdefault("LLAMA_ARG_THREADS", "2")  # llama-server otherwise keeps a thread spinning on every core while the graphics card works
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGS = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\LibreHardwareMonitor.*\LibreHardwareMonitorLog-*.csv")
@@ -17,7 +18,8 @@ HOT, COOL = 93, 70          # CPU, Celsius; it slows itself down at 100
 GPU_HOT, GPU_COOL = 83, 65  # the study's own naps begin well below this
 WATTS = 130                 # CPU limit while its temperature cannot be read; this PC held 65-72 C at about 100 W
 SPARE = 15                  # gigabytes of disk to leave free
-THREADS = 0xFFFF            # the 8 fast cores of an i7-14700K; 0xFFF0000, the efficient ones, run 12 C cooler and about 40% slower
+WARM = 85                   # from here the work moves to the efficient cores, and back to the fast ones at COOL
+FAST, EFFICIENT = list(range(16)), list(range(16, 28))  # an i7-14700K's; the efficient ones run 12 C cooler and about 40% slower
 
 
 class Watch:
@@ -25,7 +27,7 @@ class Watch:
     one before if that ended less than ten minutes ago, so that a cooler which cannot keep up gets longer and longer rests."""
 
     def __init__(self):
-        self.why, self.since, self.ended, self.rest, self.over = None, 0, -1e9, 30, 0
+        self.why, self.since, self.ended, self.rest, self.over, self.on = None, 0, -1e9, 30, 0, FAST
 
     def step(self, now, cpu, watts, gpu, spare):
         self.over = self.over + 1 if cpu is None and watts is not None and watts >= WATTS else 0
@@ -41,6 +43,14 @@ class Watch:
         elif self.why and not bad and now - self.since >= self.rest and (cpu is None or cpu <= COOL) and gpu <= GPU_COOL:
             self.why, self.ended = None, now
         return self.why
+
+    def cores(self, cpu):
+        """Which cores to work on, so that the heat comes down without stopping. Efficient ones while it cannot be measured."""
+        if cpu is None or cpu >= WARM:
+            self.on = EFFICIENT
+        elif cpu <= COOL:
+            self.on = FAST
+        return self.on
 
 
 def cpu_temp(now):
@@ -92,7 +102,7 @@ class Stats:
 
     def add(self, at, why, **reading):
         self.pauses += bool(why and not self.now.get("why"))
-        self.now = {**reading, "why": why, "pauses": self.pauses, "hot": HOT, "gpu_hot": GPU_HOT}
+        self.now = {**reading, "why": why, "pauses": self.pauses, "hot": HOT, "gpu_hot": GPU_HOT, "warm": WARM}
         if self.bin and at // self.STEP != self.bin[0][0] // self.STEP:
             mean = lambda k: round(sum(v) / len(v)) if (v := [r[k] for _, r in self.bin if r[k] is not None]) else None
             self.hour.append([int(self.bin[0][0]) // self.STEP * self.STEP] + [mean(k) for k in ("cpu", "gpu", "cpu_watts", "gpu_watts", "cpu_busy", "gpu_busy", "memory")])
@@ -104,6 +114,16 @@ class Stats:
 
 
 stats = Stats()
+
+def move(me, cores):
+    """What these start later inherits it."""
+    import psutil
+    for p in [me, *me.children(recursive=True)]:
+        try:
+            p.cpu_affinity(cores)
+        except psutil.Error:
+            pass
+
 
 def freeze(me, held):
     """Suspends everything this program has started, and what those have started meanwhile. This program itself and its line to the dashboard stay awake."""
@@ -128,7 +148,7 @@ def thaw(held):
 
 def guard():
     import psutil
-    me, held, watch, power, was = psutil.Process(), [], Watch(), Power(), None
+    me, held, watch, power, was, on = psutil.Process(), [], Watch(), Power(), None, None
     with open(os.path.join(HERE, "run", "guard.csv"), "a", encoding="utf-8") as log:
         while True:
             time.sleep(1)
@@ -137,9 +157,11 @@ def guard():
                 cpu, watts = cpu_temp(now), power()
                 ram, busy, spare = psutil.virtual_memory(), psutil.cpu_percent(), shutil.disk_usage(HERE).free / 1e9
                 why = watch.step(now, cpu, watts, gpu, spare)
+                if on != (on := watch.cores(cpu)):
+                    move(me, on)
                 stats.add(now, why, cpu=cpu, cpu_watts=watts, cpu_busy=busy, gpu=gpu, gpu_watts=gpu_watts, gpu_busy=gpu_busy, gpu_used=gpu_used, gpu_all=gpu_all,
-                          memory=ram.percent, memory_used=ram.used, memory_all=ram.total, disk=round(spare))
-                log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},{cpu},{watts and round(watts)},{gpu},{gpu_watts},{why or ''},{busy},{gpu_busy},{ram.percent}\n")
+                          memory=ram.percent, memory_used=ram.used, memory_all=ram.total, disk=round(spare), gentle=on == EFFICIENT)
+                log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},{cpu},{watts and round(watts)},{gpu},{gpu_watts},{why or ''},{busy},{gpu_busy},{ram.percent},{'efficient' if on == EFFICIENT else 'fast'}\n")
                 log.flush()
                 os.fsync(log.fileno())
                 if why:
@@ -155,10 +177,7 @@ def guard():
 
 if __name__ == "__main__":
     import study
-    k, me = ctypes.windll.kernel32, ctypes.c_void_p(-1)
-    k.SetPriorityClass(me, 0x4000)  # below normal: other programs go first
-    if not k.SetProcessAffinityMask(me, ctypes.c_size_t(THREADS)):  # what it starts gets the same limit
-        sys.exit("the CPU limit could not be set")
+    ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x4000)  # below normal: other programs go first
     results = study.summary
     study.summary = lambda: {**results(), **stats()}  # sent to the dashboard with the study's own numbers
     study.SEEDS = tuple(map(int, sys.argv[1:])) or (1,)

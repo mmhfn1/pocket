@@ -17,6 +17,9 @@ assert [bool(step(t, cpu=None, watts=140)) for t in range(3)] == [False, False, 
 assert "neither" in guard.Watch().step(0, None, None, 60, 100)
 assert guard.Watch().step(0, 50, 40, None, 100) and guard.Watch().step(0, 50, 40, 83, 100) and guard.Watch().step(0, 50, 40, 60, 14)
 
+w = guard.Watch()  # the efficient cores from 85 C until it is down to 70, and while it cannot be measured
+assert [w.cores(c) is guard.FAST for c in (50, 84, 85, 71, 70, None, 60)] == [True, True, False, False, True, False, True]
+
 with tempfile.TemporaryDirectory() as d:  # LibreHardwareMonitor's file: a fresh line, a half-written one, an old one
     guard.LOGS, now = os.path.join(d, "*.csv"), time.time()
     def write(at, end=""):
@@ -36,6 +39,8 @@ with tempfile.TemporaryDirectory() as d:  # LibreHardwareMonitor's file: a fresh
     size = lambda: int(open(path).read() or 0)
     try:
         time.sleep(2)
+        guard.move(psutil.Process(), [16, 17])
+        assert all(p.cpu_affinity() == [16, 17] for p in psutil.Process().children(recursive=True))
         held = []
         guard.freeze(psutil.Process(), held)
         time.sleep(.2)

@@ -93,7 +93,7 @@ The full trainer is written for Windows with an NVIDIA card; it has only been ru
 
 ### Keeping the PC cool
 
-`.venv/Scripts/python guard.py` runs the study with a guard over it (`guard.py 1 2 3 4` for those seeds). When the PC gets too hot, everything the study is running is frozen where it stands, and it carries on from the same point once it has cooled. Nothing is lost.
+`.venv/Scripts/python guard.py` runs the study with a guard over it (`guard.py 1 2 3 4` for those seeds). It works on the CPU's fast cores, moves to the cooler, efficient ones at 85 °C, and goes back at 70 °C. If the PC still gets too hot, everything the study is running is frozen where it stands, and it carries on from the same point once it has cooled. Nothing is lost.
 
 | | Freezes at | Carries on at |
 |---|---|---|
@@ -102,7 +102,7 @@ The full trainer is written for Windows with an NVIDIA card; it has only been ru
 | CPU power, only while its temperature can't be read | 130 W | after a rest |
 | Free disk space | under 15 GB | 15 GB |
 
-A pause lasts at least 30 seconds, and longer each time if they come close together, up to ten minutes. The CPU's temperature comes from [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), open as administrator with Log Sensors on. Every reading goes to `run/guard.csv`, and the dashboard shows the last hour of temperatures, power and use, and whether the work is paused. The limits and the cores it may use are at the top of [guard.py](guard.py) and suit an i7-14700K; change them for another CPU. It cannot prevent a power cut. Learning also waits until Windows has enough memory to spare, about 8 GB for a 1B to 2B model, so close other programs if the dashboard says it is waiting.
+A pause lasts at least 30 seconds, and longer each time if they come close together, up to ten minutes. The CPU's temperature comes from [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), open as administrator with Log Sensors on. Every reading goes to `run/guard.csv`, and the dashboard shows the last hour of temperatures, power and use, and whether the work is paused. The guard also gives llama.cpp only 2 processor threads: by default it can keep a dozen spinning while the graphics card does the work, and those made most of the heat. The limits and the cores it may use are at the top of [guard.py](guard.py) and suit an i7-14700K; change them for another CPU. It cannot prevent a power cut. Learning also waits until Windows has enough memory to spare, about 8 GB for a 1B to 2B model, so close other programs if the dashboard says it is waiting.
 
 ### Resting, and adding a mini PC
 
