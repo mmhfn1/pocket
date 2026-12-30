@@ -53,5 +53,11 @@ with tempfile.TemporaryDirectory() as d:  # LibreHardwareMonitor's file: a fresh
 p = guard.Power()
 time.sleep(1)
 assert 1 < p() < 400
-assert guard.card()[0] > 10
+assert len(guard.card()) == 5 and guard.card()[0] > 10
+s = guard.Stats()
+assert s() == {}
+for at, cpu, why in ((0, 50, None), (10, 60, "hot"), (19, None, "hot"), (20, 70, None), (41, 70, "hot")):
+    s.add(at, why, cpu=cpu, gpu=60, cpu_watts=None, gpu_watts=1, cpu_busy=1, gpu_busy=1, memory=1)
+got = s()["pc"]
+assert got["hour"] == [[0, 55, 60, None, 1, 1, 1, 1], [20, 70, 60, None, 1, 1, 1, 1]] and got["pauses"] == 2 and got["cpu"] == 70, got
 print("ok")

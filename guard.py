@@ -7,7 +7,7 @@ frozen where it stands, not ended, and carries on from the same point once it ha
 CPU temperature comes from LibreHardwareMonitor, open as administrator with Log Sensors on. Without it the guard goes by CPU
 power, which Windows gives to anyone, and is stricter. Every reading goes to run/guard.csv at once, so the last ones survive a
 power cut."""
-import csv, ctypes, glob, os, shutil, subprocess, sys, threading, time
+import collections, csv, ctypes, glob, os, shutil, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGS = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\LibreHardwareMonitor.*\LibreHardwareMonitorLog-*.csv")
@@ -73,12 +73,35 @@ class Power:
 
 
 def card():
+    """Temperature, watts, share of time busy, memory used and memory in all."""
     try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu,power.draw", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=15).stdout
+        out = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu,power.draw,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=15).stdout
         return [float(x) for x in out.split(",")]
     except (OSError, ValueError, subprocess.SubprocessError):
-        return [None, None]
+        return [None] * 5
 
+
+class Stats:
+    """What the dashboard shows of this PC: the newest reading, and the last hour in steps of 20 seconds."""
+    STEP = 20
+
+    def __init__(self):
+        self.now, self.hour, self.bin, self.pauses = {}, collections.deque(maxlen=3600 // self.STEP), [], 0
+
+    def add(self, at, why, **reading):
+        self.pauses += bool(why and not self.now.get("why"))
+        self.now = {**reading, "why": why, "pauses": self.pauses, "hot": HOT, "gpu_hot": GPU_HOT}
+        if self.bin and at // self.STEP != self.bin[0][0] // self.STEP:
+            mean = lambda k: round(sum(v) / len(v)) if (v := [r[k] for _, r in self.bin if r[k] is not None]) else None
+            self.hour.append([int(self.bin[0][0]) // self.STEP * self.STEP] + [mean(k) for k in ("cpu", "gpu", "cpu_watts", "gpu_watts", "cpu_busy", "gpu_busy", "memory")])
+            self.bin = []
+        self.bin.append((at, reading))
+
+    def __call__(self):
+        return {"pc": {**self.now, "hour": list(self.hour)}} if self.now else {}
+
+
+stats = Stats()
 
 def freeze(me, held):
     """Suspends everything this program has started, and what those have started meanwhile. This program itself and its line to the dashboard stay awake."""
@@ -108,10 +131,13 @@ def guard():
         while True:
             time.sleep(1)
             try:
-                now, (gpu, gpu_watts) = time.time(), card()
+                now, (gpu, gpu_watts, gpu_busy, gpu_used, gpu_all) = time.time(), card()
                 cpu, watts = cpu_temp(now), power()
-                why = watch.step(now, cpu, watts, gpu if gpu_watts is not None else None, shutil.disk_usage(HERE).free / 1e9)
-                log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},{cpu},{watts and round(watts)},{gpu},{gpu_watts},{why or ''}\n")
+                ram, busy, spare = psutil.virtual_memory(), psutil.cpu_percent(), shutil.disk_usage(HERE).free / 1e9
+                why = watch.step(now, cpu, watts, gpu, spare)
+                stats.add(now, why, cpu=cpu, cpu_watts=watts, cpu_busy=busy, gpu=gpu, gpu_watts=gpu_watts, gpu_busy=gpu_busy, gpu_used=gpu_used, gpu_all=gpu_all,
+                          memory=ram.percent, memory_used=ram.used, memory_all=ram.total, disk=round(spare))
+                log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},{cpu},{watts and round(watts)},{gpu},{gpu_watts},{why or ''},{busy},{gpu_busy},{ram.percent}\n")
                 log.flush()
                 os.fsync(log.fileno())
                 if why:
@@ -131,6 +157,8 @@ if __name__ == "__main__":
     k.SetPriorityClass(me, 0x4000)  # below normal: other programs go first
     if not k.SetProcessAffinityMask(me, ctypes.c_size_t(THREADS)):  # what it starts gets the same limit
         sys.exit("the CPU limit could not be set")
+    results = study.summary
+    study.summary = lambda: {**results(), **stats()}  # sent to the dashboard with the study's own numbers
     study.SEEDS = tuple(map(int, sys.argv[1:])) or (1,)
     threading.Thread(target=guard, daemon=True).start()
     study.main(None)

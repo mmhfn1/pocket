@@ -102,7 +102,7 @@ The full trainer is written for Windows with an NVIDIA card; it has only been ru
 | CPU power, only while its temperature can't be read | 130 W | after a rest |
 | Free disk space | under 15 GB | 15 GB |
 
-A pause lasts at least 30 seconds, and longer each time if they come close together, up to ten minutes. The CPU's temperature comes from [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), open as administrator with Log Sensors on. Every reading goes to `run/guard.csv`. The limits and the cores it may use are at the top of [guard.py](guard.py) and suit an i7-14700K; change them for another CPU. It cannot prevent a power cut.
+A pause lasts at least 30 seconds, and longer each time if they come close together, up to ten minutes. The CPU's temperature comes from [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), open as administrator with Log Sensors on. Every reading goes to `run/guard.csv`, and the dashboard shows the last hour of temperatures, power and use, and whether the work is paused. The limits and the cores it may use are at the top of [guard.py](guard.py) and suit an i7-14700K; change them for another CPU. It cannot prevent a power cut.
 
 ### Resting, and adding a mini PC
 
@@ -118,7 +118,7 @@ The trainer rests when the card is warm and whenever something fills the screen.
 | [mine.py](mine.py) | The trainer for the PC |
 | [mini.py](mini.py), [edge.py](edge.py), [link.py](link.py) | The trainer for the mini PC, its learning code, and the handover |
 | [proof.py](proof.py) | Reads the steps in an answer, corrects them, and has Lean prove them |
-| [monitor.py](monitor.py), [dashboard.html](dashboard.html) | The live dashboard |
+| [monitor.py](monitor.py), [dashboard.html](dashboard.html) | The live dashboard: training, the study, the race, and the state of the PC doing the work |
 | [compare2.py](compare2.py), [proof_trial.py](proof_trial.py), [mend_trial.py](mend_trial.py) | The experiments behind the numbers above |
 | [get.py](get.py), [study.py](study.py), [longer.py](longer.py), [findings.py](findings.py) | The study: its models, its runs, the second exam with room for longer answers, and its analysis |
 | [guard.py](guard.py) | Runs the study on a PC with weak cooling: freezes it when the CPU or the graphics card is too hot and lets it carry on once cool |
