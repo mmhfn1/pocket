@@ -350,7 +350,7 @@ def batch(chunk):
         path = os.path.join(d, "steps.lean")
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(HEAD + "\n".join(map(write, chunk)) + "\n")
-        out = subprocess.run([LEAN, "--json", path], capture_output=True, text=True, encoding="utf-8", timeout=600, cwd=d,
+        out = subprocess.run([LEAN, "-j2", "--json", path], capture_output=True, text=True, encoding="utf-8", timeout=600, cwd=d,
                              creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
     said = [json.loads(l) for l in out.stdout.splitlines() if l.startswith("{")]
     if out.returncode not in (0, 1) or (out.returncode and not any(m["severity"] == "error" for m in said)):
@@ -360,7 +360,7 @@ def batch(chunk):
     return [i not in failed for i in range(len(chunk))]
 
 
-def prove(claims_, size=1500, at_once=4):
+def prove(claims_, size=1500, at_once=1):  # one copy on two threads is no slower than four copies on all, and keeps the CPU cool
     """{claim: whether Lean's kernel confirmed the verdict on it}. A claim it does not confirm must not be acted on."""
     todo = list(dict.fromkeys(claims_))
     chunks = [todo[i:i + size] for i in range(0, len(todo), size)]

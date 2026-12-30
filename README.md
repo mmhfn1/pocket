@@ -106,6 +106,7 @@ It rests when the card is warm and whenever something fills the screen. To add a
 | [monitor.py](monitor.py), [dashboard.html](dashboard.html) | The live dashboard |
 | [compare2.py](compare2.py), [proof_trial.py](proof_trial.py), [mend_trial.py](mend_trial.py) | The experiments behind the numbers above |
 | [get.py](get.py), [study.py](study.py), [longer.py](longer.py), [findings.py](findings.py) | The study: its models, its runs, the second exam with room for longer answers, and its analysis |
+| [guard.py](guard.py) | Runs the study on a PC with weak cooling: freezes it when the CPU or the graphics card is too hot and lets it carry on once cool |
 | `test_*.py` | The tests; run each with `uv run` |
 
 ## Licence

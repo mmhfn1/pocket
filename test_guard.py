@@ -1,0 +1,57 @@
+"""Run: python test_guard.py (Windows)"""
+import os, subprocess, sys, tempfile, time
+import psutil
+import guard
+
+w = guard.Watch()
+ok = dict(cpu=50, watts=40, gpu=60, spare=100)
+step = lambda t, **k: w.step(t, **{**ok, **k})
+assert step(0) is None and step(1, cpu=84) is None
+assert "85 C" in step(2, cpu=85)
+assert step(20, cpu=50) and step(40, cpu=61)       # cool but too soon, then long enough but too warm
+assert step(41, cpu=60) is None
+assert step(50, cpu=90) and step(100) and step(111) is None   # again within ten minutes: a minute's rest
+assert step(2000, cpu=90) and step(2031) is None   # long after: half a minute again
+w = guard.Watch()
+assert [bool(step(t, cpu=None, watts=120)) for t in range(3)] == [False, False, True]  # one short burst is allowed
+assert "neither" in guard.Watch().step(0, None, None, 60, 100)
+assert guard.Watch().step(0, 50, 40, None, 100) and guard.Watch().step(0, 50, 40, 83, 100) and guard.Watch().step(0, 50, 40, 60, 14)
+
+with tempfile.TemporaryDirectory() as d:  # LibreHardwareMonitor's file: a fresh line, a half-written one, an old one
+    guard.LOGS, now = os.path.join(d, "*.csv"), time.time()
+    def write(at, end=""):
+        with open(os.path.join(d, "a.csv"), "w") as f:
+            f.write(',/lpc/x/temperature/0,/intelcpu/0/temperature/22\nTime,"CPU Package","CPU Package"\n' + time.strftime("%m/%d/%Y %H:%M:%S", time.localtime(at)) + ",20,71.5\n" + end)
+    write(now, "12/29/20")
+    assert guard.cpu_temp(now) == 71.5
+    write(now - 60)
+    assert guard.cpu_temp(now) is None
+    os.remove(os.path.join(d, "a.csv"))
+    assert guard.cpu_temp(now) is None
+
+    # A program started by a program is frozen with it, and both carry on where they were
+    path = os.path.join(d, "n")
+    count = f"import time\nn=0\nwhile 1:\n n+=1; open({path!r},'w').write(str(n)); time.sleep(.02)"
+    child = subprocess.Popen([sys.executable, "-c", f"import subprocess,sys; subprocess.run([sys.executable,'-c',{count!r}])"])
+    size = lambda: int(open(path).read() or 0)
+    try:
+        time.sleep(2)
+        held = []
+        guard.freeze(psutil.Process(), held)
+        time.sleep(.2)
+        a = size()
+        time.sleep(1)
+        assert len(held) >= 2 and size() == a > 0
+        guard.thaw(held)
+        time.sleep(1)
+        assert size() > a and child.poll() is None
+    finally:
+        for p in psutil.Process().children(recursive=True):
+            p.kill()
+        child.wait()
+        time.sleep(.3)
+p = guard.Power()
+time.sleep(1)
+assert 1 < p() < 400
+assert guard.card()[0] > 10
+print("ok")
