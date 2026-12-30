@@ -15,7 +15,7 @@ HOT, COOL = 85, 60          # CPU, Celsius; it slows itself down at 100
 GPU_HOT, GPU_COOL = 83, 65  # the study's own naps begin well below this
 WATTS = 100                 # CPU limit while its temperature cannot be read; this PC held 65-72 C at about 100 W
 SPARE = 15                  # gigabytes of disk to leave free
-THREADS = 0xF00FF           # 12 of the CPU's 28
+THREADS = 0xFFF0000         # the 12 efficient cores of an i7-14700K: 12 C cooler than fast ones, answers come about 40% slower
 
 
 class Watch:
