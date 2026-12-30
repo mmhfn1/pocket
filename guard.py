@@ -9,6 +9,8 @@ power, which Windows gives to anyone, and is stricter. Every reading goes to run
 power cut."""
 import collections, csv, ctypes, glob, os, shutil, subprocess, sys, threading, time
 
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy otherwise sets aside 0.7 GB in every process, for threads nobody uses
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGS = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\LibreHardwareMonitor.*\LibreHardwareMonitorLog-*.csv")
 HOT, COOL = 93, 70          # CPU, Celsius; it slows itself down at 100

@@ -102,7 +102,7 @@ The full trainer is written for Windows with an NVIDIA card; it has only been ru
 | CPU power, only while its temperature can't be read | 130 W | after a rest |
 | Free disk space | under 15 GB | 15 GB |
 
-A pause lasts at least 30 seconds, and longer each time if they come close together, up to ten minutes. The CPU's temperature comes from [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), open as administrator with Log Sensors on. Every reading goes to `run/guard.csv`, and the dashboard shows the last hour of temperatures, power and use, and whether the work is paused. The limits and the cores it may use are at the top of [guard.py](guard.py) and suit an i7-14700K; change them for another CPU. It cannot prevent a power cut.
+A pause lasts at least 30 seconds, and longer each time if they come close together, up to ten minutes. The CPU's temperature comes from [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), open as administrator with Log Sensors on. Every reading goes to `run/guard.csv`, and the dashboard shows the last hour of temperatures, power and use, and whether the work is paused. The limits and the cores it may use are at the top of [guard.py](guard.py) and suit an i7-14700K; change them for another CPU. It cannot prevent a power cut. Learning also waits until Windows has enough memory to spare, about 8 GB for a 1B to 2B model, so close other programs if the dashboard says it is waiting.
 
 ### Resting, and adding a mini PC
 
