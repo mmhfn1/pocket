@@ -11,11 +11,11 @@ import csv, ctypes, glob, os, shutil, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGS = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\LibreHardwareMonitor.*\LibreHardwareMonitorLog-*.csv")
-HOT, COOL = 85, 60          # CPU, Celsius; it slows itself down at 100
+HOT, COOL = 93, 70          # CPU, Celsius; it slows itself down at 100
 GPU_HOT, GPU_COOL = 83, 65  # the study's own naps begin well below this
-WATTS = 100                 # CPU limit while its temperature cannot be read; this PC held 65-72 C at about 100 W
+WATTS = 130                 # CPU limit while its temperature cannot be read; this PC held 65-72 C at about 100 W
 SPARE = 15                  # gigabytes of disk to leave free
-THREADS = 0xFFF0000         # the 12 efficient cores of an i7-14700K: 12 C cooler than fast ones, answers come about 40% slower
+THREADS = 0xFFFF            # the 8 fast cores of an i7-14700K; 0xFFF0000, the efficient ones, run 12 C cooler and about 40% slower
 
 
 class Watch:

@@ -91,7 +91,22 @@ The full trainer is written for Windows with an NVIDIA card; it has only been ru
 3. In `tools/`: a CUDA build of llama.cpp in `cuda/`, its source in `llama.cpp/` for the converter, and [Lean 4](https://github.com/leanprover/lean4/releases) in `lean/`.
 4. `uv run mine.py`, and `uv run pocket.py dashboard` to watch.
 
-It rests when the card is warm and whenever something fills the screen. To add a mini PC, put its ssh name in `run/mini.txt`, copy this folder there as `pocket-evolution`, and run `start.sh` on it. The mini PC's trainer supports Granite 4.0 1B only.
+### Keeping the PC cool
+
+`.venv/Scripts/python guard.py` runs the study with a guard over it (`guard.py 1 2 3 4` for those seeds). When the PC gets too hot, everything the study is running is frozen where it stands, and it carries on from the same point once it has cooled. Nothing is lost.
+
+| | Freezes at | Carries on at |
+|---|---|---|
+| CPU | 93 °C | 70 °C |
+| Graphics card | 83 °C | 65 °C |
+| CPU power, only while its temperature can't be read | 130 W | after a rest |
+| Free disk space | under 15 GB | 15 GB |
+
+A pause lasts at least 30 seconds, and longer each time if they come close together, up to ten minutes. The CPU's temperature comes from [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), open as administrator with Log Sensors on. Every reading goes to `run/guard.csv`. The limits and the cores it may use are at the top of [guard.py](guard.py) and suit an i7-14700K; change them for another CPU. It cannot prevent a power cut.
+
+### Resting, and adding a mini PC
+
+The trainer rests when the card is warm and whenever something fills the screen. To add a mini PC, put its ssh name in `run/mini.txt`, copy this folder there as `pocket-evolution`, and run `start.sh` on it. The mini PC's trainer supports Granite 4.0 1B only.
 
 ## Files
 

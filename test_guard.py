@@ -6,14 +6,14 @@ import guard
 w = guard.Watch()
 ok = dict(cpu=50, watts=40, gpu=60, spare=100)
 step = lambda t, **k: w.step(t, **{**ok, **k})
-assert step(0) is None and step(1, cpu=84) is None
-assert "85 C" in step(2, cpu=85)
-assert step(20, cpu=50) and step(40, cpu=61)       # cool but too soon, then long enough but too warm
-assert step(41, cpu=60) is None
-assert step(50, cpu=90) and step(100) and step(111) is None   # again within ten minutes: a minute's rest
-assert step(2000, cpu=90) and step(2031) is None   # long after: half a minute again
+assert step(0) is None and step(1, cpu=92) is None
+assert "93 C" in step(2, cpu=93)
+assert step(20, cpu=50) and step(40, cpu=71)       # cool but too soon, then long enough but too warm
+assert step(41, cpu=70) is None
+assert step(50, cpu=95) and step(100) and step(111) is None   # again within ten minutes: a minute's rest
+assert step(2000, cpu=95) and step(2031) is None   # long after: half a minute again
 w = guard.Watch()
-assert [bool(step(t, cpu=None, watts=120)) for t in range(3)] == [False, False, True]  # one short burst is allowed
+assert [bool(step(t, cpu=None, watts=140)) for t in range(3)] == [False, False, True]  # one short burst is allowed
 assert "neither" in guard.Watch().step(0, None, None, 60, 100)
 assert guard.Watch().step(0, 50, 40, None, 100) and guard.Watch().step(0, 50, 40, 83, 100) and guard.Watch().step(0, 50, 40, 60, 14)
 
