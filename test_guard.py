@@ -29,6 +29,13 @@ with tempfile.TemporaryDirectory() as d:  # LibreHardwareMonitor's file: a fresh
     assert guard.cpu_temp(now) == 71.5
     write(now - 60)
     assert guard.cpu_temp(now) is None
+    write(now)
+    open(p := os.path.join(d, "b.csv"), "w").close()  # an older file beside it, and no asking for dates file by file: there can be 17,000
+    os.utime(p, (now - 900, now - 900))
+    ask, os.path.getmtime = os.path.getmtime, None
+    assert guard.cpu_temp(now) == 71.5
+    os.path.getmtime = ask
+    os.remove(p)
     os.remove(os.path.join(d, "a.csv"))
     assert guard.cpu_temp(now) is None
 

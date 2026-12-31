@@ -56,7 +56,8 @@ class Watch:
 def cpu_temp(now):
     """From the newest line LibreHardwareMonitor has written, or None if that is not fresh."""
     try:
-        path = max(glob.glob(LOGS), key=os.path.getmtime)
+        # It can start a new file for every line; one listing gives all their dates, asking file by file took a second at 17,000
+        path = max((e for folder in glob.glob(os.path.dirname(LOGS)) for e in os.scandir(folder) if e.name.endswith(".csv")), key=lambda e: e.stat().st_mtime).path
         with open(path, encoding="utf-8", errors="replace") as f:
             at = next(i for i, (key, name) in enumerate(zip(*(next(csv.reader([f.readline()])) for _ in range(2)))) if key.startswith("/intelcpu/") and "/temperature/" in key and name == "CPU Package")
             f.seek(max(f.tell(), os.path.getsize(path) - 16384))
