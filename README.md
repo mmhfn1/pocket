@@ -26,7 +26,9 @@ Granite 4.0 1B, after 20 rounds on the PC. The model never saw any of these puzz
 
 **When does checking a small model's steps help it learn, and when doesn't it?** Several small models are each trained three times from the same start, on the same puzzles and with the same limit on lessons: once with every exact step checked and the verdict proved by Lean, once with only plain sums checked by code, and once with only the final answer marked. If checking is what helps, it should help most on puzzles whose steps can be checked.
 
-The predictions and the analysis were fixed before the first run. Nothing is accepted, rejected or left out by its score. The runs are still going, so there is no result yet; the [dashboard](https://pocket.giridharkannan.com) shows every exam as it happens. Seed 1 is a pilot, and seeds 2 to 4 decide.
+The predictions and the analysis were fixed before the first run. Nothing is accepted, rejected or left out by its score. Seed 1 is a pilot, and seeds 2 to 4 decide. The pilot is done for all seven models and seeds 2 to 4 have not started, so there is no result yet. The [dashboard](https://pocket.giridharkannan.com) shows every exam.
+
+In the pilot, checking did not help. On the practised puzzles the Lean version ended 2.2 points below the one where only the answer was marked, and the sums version 2.9 below. Neither prediction held. It is one run of each, and how much a run differs from the next is not known yet.
 
 [study.py](study.py) runs it and [findings.py](findings.py) prints every planned comparison.
 
