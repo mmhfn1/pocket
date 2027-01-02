@@ -33,12 +33,18 @@ a{color:var(--a)}
 .left{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;margin-top:8px;font-size:13px}.left progress{grid-column:1/-1;margin-top:2px}
 .duel{display:grid;grid-template-columns:minmax(120px,210px) minmax(0,1fr);gap:4px 14px;padding:9px 0;border-top:1px solid var(--grid);font-size:14px}
 .duel>div:first-child{overflow-wrap:anywhere}.bar{display:flex;align-items:center;gap:8px;height:20px;white-space:nowrap;font-size:13px}.bar i{height:10px;border-radius:0 4px 4px 0;min-width:2px;flex:none}
-@media(max-width:560px){.duel{grid-template-columns:1fr}}
+nav{position:sticky;top:0;z-index:2;background:var(--page);display:flex;gap:4px 16px;overflow-x:auto;padding:8px 0;font-size:14px;white-space:nowrap}section{scroll-margin-top:44px}
+.pick{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 0 4px;align-items:center;font-size:13px}.pick>span{display:inline-flex;flex-wrap:wrap;gap:4px;align-items:center}
+button,select{font:inherit;font-size:13px;color:var(--ink);background:var(--card);border:1px solid var(--axis);border-radius:6px;padding:4px 10px;min-height:30px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--card);border-color:var(--ink)}
+#board td{white-space:nowrap}#board td span{display:inline-block;min-width:58px;padding-right:10px;text-align:left}
+@media(max-width:560px){.duel{grid-template-columns:1fr}#board td span{display:block;padding:0}}
 </style>
 <main>
 <header><h1>Pocket evolution</h1><p class="soft small"><span id="fresh">Connecting…</span> · <a href="/rounds">Round-by-round report</a></p></header>
+<nav aria-label="On this page"><a href="#now">Now</a><a href="#pc">The PC</a><a href="#study">The study</a><a href="#side">Side by side</a><a href="#training">Training</a></nav>
 
-<section aria-label="Now" data-for="training">
+<section id="now" aria-label="Now" data-for="training">
   <p id="trouble" role="status"></p>
   <p id="where" class="soft small"></p><p id="stage"></p><p class="soft" id="detail"></p>
   <progress id="bar" max="1" value="0" aria-label="Progress of this step"></progress>
@@ -59,16 +65,29 @@ a{color:var(--a)}
 
 <section id="study" hidden><h2>When does checking a small model's steps help it learn?</h2>
   <p class="soft small">Each model is trained three times from the same start, with the same puzzles and the same limit on lessons. Only what gets checked in its working differs. Right answers on one exam that none of them ever trains on.</p>
-  <p id="studynow" class="small"></p>
+  <p id="studynow" style="margin-top:8px"></p>
+  <progress id="studybar" max="1" value="0" aria-label="Deciding runs finished"></progress>
+  <div class="wide"><table id="board"></table></div>
+  <p class="soft small">2, 3 and 4 are the three seeds: the same training again with new puzzles. ✓ finished, ▶ running, · waiting.</p>
+  <div class="pick">
+    <span role="group" aria-label="Runs">Runs: <button data-runs="pilot" aria-pressed="true">Pilot, seed 1</button><button data-runs="real" aria-pressed="false">Deciding, seeds 2 to 4</button></span>
+    <span role="group" aria-label="Exam">Exam: <button data-exam="practised" aria-pressed="true">Practised puzzles</button><button data-exam="never" aria-pressed="false">Never practised</button><button data-exam="gsm8k" aria-pressed="false">School maths</button></span>
+  </div>
+  <p id="studyhow" class="soft small"></p>
   <p class="small legend"><span><i class="key" style="background:var(--axis)"></i>Before training</span><span><i class="key" style="background:var(--a)"></i>Lean: every exact step</span><span><i class="key" style="background:var(--b)"></i>Arithmetic: plain sums only</span><span><i class="key" style="background:var(--c)"></i>Neither: final answer only</span></p>
   <div id="studybars"></div>
   <h2 style="margin-top:14px">Where the working can be checked, and where it can't</h2>
   <p class="soft small">Change since before training, in points, averaged over the models that have finished all three. If checking is what helps, Lean should lead in the first two rows and not in the last.</p>
   <div class="wide"><table id="studywhere"></table></div>
-  <details><summary>Every exam so far</summary><div class="wide"><table id="studyall"></table></div></details>
+  <p id="studysays" class="small" style="margin-top:8px"></p>
+  <h2 style="margin-top:14px">Round by round</h2>
+  <div class="pick"><label>Model: <select id="curvemodel"></select></label></div>
+  <figure id="curve"></figure>
+  <details id="exams"><summary>Every exam so far</summary>
+    <div class="pick"><label>Model: <select id="allmodel"><option value="">All</option></select></label><label>Version: <select id="allarm"><option value="">All</option></select></label><button id="csv">Download as a spreadsheet (CSV)</button></div><div class="wide"><table id="studyall"></table></div></details>
 </section>
 
-<section data-for="race"><h2>Models side by side, with and without step correction</h2>
+<section id="side" data-for="race"><h2>Models side by side, with and without step correction</h2>
   <p class="soft small" id="racenote"></p>
   <p id="racenow" class="small"></p>
   <div id="raceleft"></div>
@@ -77,15 +96,15 @@ a{color:var(--a)}
   <details><summary>All race results</summary><div class="wide"><table id="race"></table></div></details>
 </section>
 
-<div class="two" data-for="training">
+<div id="training" class="two" data-for="training" style="scroll-margin-top:44px">
   <section><h2>Training loss, by step</h2><p class="soft small" id="lossnote"></p><figure id="loss"></figure></section>
   <section><h2>Prefers the better answer, % of pairs</h2><p class="soft small">How often it already rates the better answer above the worse one. Average of 8 steps.</p><figure id="prefers"></figure></section>
-  <section><h2>Locked exam: right answers, %</h2><p class="small legend"><span><i class="key" style="background:var(--a)"></i>Kinds it practises</span><span><i class="key" style="background:var(--b)"></i>Kinds it never practises</span></p><figure id="exam"></figure></section>
-  <section><h2>Tokens used per round, thousands</h2><p class="soft small" id="tokennote"></p><figure id="tokens"></figure></section>
+  <section><h2>Locked exam: right answers, %<span class="mini"></span></h2><p class="small legend"><span><i class="key" style="background:var(--a)"></i>Kinds it practises</span><span><i class="key" style="background:var(--b)"></i>Kinds it never practises</span></p><figure id="exam"></figure></section>
+  <section><h2>Tokens used per round, thousands<span class="mini"></span></h2><p class="soft small" id="tokennote"></p><figure id="tokens"></figure></section>
 </div>
 
 <section data-for="training"><h2>Training data and answers</h2><p class="soft small" id="datanote"></p><div id="samples"></div></section>
-<section data-for="training"><h2>Model versions</h2><p class="soft small" id="modelnote"></p><div class="wide"><table id="models"></table></div></section>
+<section data-for="training"><h2>Model versions<span class="mini"></span></h2><p class="soft small" id="modelnote"></p><div class="wide"><table id="models"></table></div></section>
 </main>
 <script>
 const $ = id => document.getElementById(id), svgNS = "http://www.w3.org/2000/svg"
@@ -150,7 +169,7 @@ function draw(d) {
   const last = steps.at(-1), tiles = [
     ["Learning rate", r.lr ? r.lr.toExponential(0).replace("e-", " × 10⁻").replace(/⁻(\d+)/, (_, n) => "⁻" + [...n].map(c => "⁰¹²³⁴⁵⁶⁷⁸⁹"[c]).join("")) : "–"], ["Tokens per second", speed ? big(speed) : "–"],
     ["Read this round", big(l.used?.read)], ["Written this round", big(l.used?.wrote)], ["Trained on this round", big(l.trained)],
-    ["Champion", l.champion || "–"], ["Still learning", l.learner && l.learner !== l.champion ? l.learner : "–"], ["Misses in a row", l.misses ?? "–"], ...(d.pc ? [] : [[onPC ? "Graphics card" : "Chip", g.temp ? `${Math.round(g.temp)}°C` : "–"],
+    ...(l.arm || d.here ? [] : [["Champion", l.champion || "–"], ["Still learning", l.learner && l.learner !== l.champion ? l.learner : "–"], ["Misses in a row", l.misses ?? "–"]]), ...(d.pc ? [] : [[onPC ? "Graphics card" : "Chip", g.temp ? `${Math.round(g.temp)}°C` : "–"],
     ...(onPC ? [["Power", g.watts ? Math.round(g.watts) + " W" : "–"], ["Card memory", g.used ? `${(g.used / 1024).toFixed(1)} of ${Math.round(g.total / 1024)} GB` : "–"]] : [["Free memory", g.free ? g.free + " GB" : "–"]])])]
   $("tiles").replaceChildren(...tiles.map(([k, v]) => { const x = el("div"); x.append(el("span", k, "soft small"), el("b", v)); return x }))
 
@@ -184,10 +203,12 @@ function draw(d) {
     versions.map(x => x.lost ? [`round-${x.round}`, ["✓ accepted", "good l"], "PC", from(x.round), ["details lost in a crash", "soft"], ...Array(7)] : [`round-${x.round}`, x.won ? ["✓ accepted", "good l"] : x.verdict === "keeps learning" ? ["→ keeps learning", "l"] : ["✗ rejected", "l soft"], x.on || "PC", x.from || from(x.round), x.recipe.lr.toExponential(0), x.pairs, x.loss, x.new_right === undefined ? pct(x.right) : `${pct(x.right, 1)} → ${pct(x.new_right, 1)}`, x.guard === undefined ? "–" : `${pct(x.guard, 1)} → ${pct(x.new_guard, 1)}`, x.new_tokens === undefined ? x.tokens : `${x.tokens} → ${x.new_tokens}`, x.wrote === undefined ? "–" : big(x.read + x.wrote + (x.trained || 0)), x.minutes]))
   drawPC(d.pc)
   drawRace(d.race)
-  drawStudy(d.study)
+  drawStudy(d.study, onPC ? l : {})
+  for (const x of document.querySelectorAll(".mini")) x.textContent = d.here ? " (Granite on the mini PC)" : ""
   // Someone who only tests models has no training to show, and the other way round
   const trains = Boolean(l.stage || rounds.length), races = d.race.rows.length > 0
   for (const x of document.querySelectorAll("[data-for]")) x.hidden = x.dataset.for === "training" ? !trains && races : !races && trains
+  for (const x of document.querySelectorAll("nav a")) x.hidden = $(x.hash.slice(1)).hidden
 }
 
 function drawPC(p) {
@@ -207,27 +228,74 @@ function drawPC(p) {
 
 const arms = {base: "Before training", lean: "Lean", sums: "Arithmetic", none: "Neither"}, tint = {base: "--axis", lean: "--a", sums: "--b", none: "--c"}
 const nice = {granite: "Granite 4.0 1B", "minicpm5-2b": "MiniCPM5 2B", "qwen3.5-2b": "Qwen3.5 2B", "qwen3.5-0.8b": "Qwen3.5 0.8B", "lfm3-1.7b": "LFM3 1.7B", "gemma-4-e2b": "Gemma 4 E2B", "ministral-3-3b": "Ministral 3 3B"}
-function drawStudy(s) {
+const DECIDING = [2, 3, 4], pick = {runs: "pilot", exam: "practised", model: "", arm: ""}
+const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1)
+const exams = {practised: "kinds it practises", never: "kinds it never practises", gsm8k: "school maths (GSM8K)"}
+// % right, or undefined where that exam was not sat (school maths only before the first round and after the last)
+const score = (r, e) => e === "never" ? 100 * (r.guard.right * r.guard.n + r.unseen.right * r.unseen.n) / (r.guard.n + r.unseen.n) : r[e] && 100 * r[e].right
+function options(id, list) {  // only adds, so that an open menu is not disturbed
+  for (const [v, t] of list) if (![...$(id).options].some(o => o.value === v)) { const o = el("option", t); o.value = v; $(id).append(o) }
+}
+function drawStudy(s, l = {}) {
   $("study").hidden = !s
   if (!s) return
-  const all = s.results, kinds = Object.keys(arms), signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1)
-  const newest = (m, a) => { const rs = all.filter(r => r.model === m && r.arm === a), n = Math.max(...rs.map(r => r.round)); return rs.filter(r => r.round === n) }
-  const models = [...new Set(all.map(r => r.model))], say = ([m, a, n]) => `${nice[m] || m}, ${a === "base" ? "before training" : `${arms[a]}, seed ${n}`}`
-  $("studynow").textContent = s.left ? `${s.left} ${s.left === 1 ? "run" : "runs"} to go. Now or next: ${say(s.next[0])}. Seed 1 is a pilot and decides nothing; seeds 2 to 4 are the real test.` : "Every planned run has finished."
+  const all = s.results, real = pick.runs === "real", mine = all.filter(r => r.arm === "base" || (real ? r.seed > 1 : r.seed === 1))
+  const models = [...new Set(all.map(r => r.model))], of = (m, a, rs = mine) => rs.filter(r => r.model === m && r.arm === a)
+  const newest = (m, a) => { const rs = of(m, a), n = Math.max(...rs.map(r => r.round)); return rs.filter(r => r.round === n) }
+  const done = (m, a, n) => of(m, a, all).some(r => r.seed === n && r.round === s.rounds), running = (m, a, n) => l.base === m && l.arm === a && l.seed === n
+  const runs = models.flatMap(m => s.arms.flatMap(a => DECIDING.map(n => [m, a, n]))), finished = runs.filter(r => done(...r)).length, complete = finished === runs.length
+
+  // Each run is expected to take what the same one took before; exams and loading add about a third to the minutes that are counted
+  const took = (m, a) => { const by = new Map(); for (const r of of(m, a, all)) if (done(m, a, r.seed)) by.set(r.seed, (by.get(r.seed) || 0) + (r.minutes || 0)); return by.size ? mean([...by.values()]) * 1.35 : 0 }
+  const hours = runs.filter(r => !done(...r)).reduce((t, [m, a, n]) => t + took(m, a) * (1 - of(m, a, all).filter(r => r.seed === n).length / s.rounds), 0) / 60
+  $("studynow").textContent = complete ? "Every deciding run has finished." : `${finished} of ${runs.length} deciding runs finished${hours ? `, about ${Math.round(hours)} hours of work left` : ""}. They run only while the PC is on.`
+  $("studybar").value = finished / (runs.length || 1)
+  const key = JSON.stringify([all.length, l.base, l.arm, l.seed, l.round])
+  if ($("board").dataset.key !== key) {
+    $("board").dataset.key = key
+    table("board", ["Model", ...s.arms.map(a => arms[a])], models.map(m => [[nice[m] || m, "l"], ...s.arms.map(() => "")]))
+    models.forEach((m, i) => s.arms.forEach((a, j) => { const cell = $("board").rows[i + 1].cells[j + 1]; cell.className = "l"; $("board").rows[0].cells[j + 1].className = "l"
+      for (const n of DECIDING) { const kept = of(m, a, all).filter(r => r.seed === n).length, now = running(m, a, n)
+        cell.append(el("span", done(m, a, n) ? `${n} ✓` : now ? `${n} ▶ ${l.round}/${s.rounds}` : kept ? `${n} ${kept}/${s.rounds}` : `${n} ·`, done(m, a, n) ? "good" : now ? "" : "soft")) } }))
+  }
+
+  for (const b of document.querySelectorAll("[data-runs],[data-exam]")) b.setAttribute("aria-pressed", String((b.dataset.runs || b.dataset.exam) === (b.dataset.runs ? pick.runs : pick.exam)))
+  $("studyhow").textContent = real ? `These runs decide the question. ${complete ? "All are in." : "While they are going on, scores are shown for each model only. Averages over the models wait until all are in, so that nobody judges too early."}` : "One run of each version, to find faults and get a first impression. It decides nothing."
   $("studybars").replaceChildren(...models.map(m => {
-    const row = el("div", undefined, "duel"), who = el("div"), bars = el("div"), start = newest(m, "base")[0]
-    who.append(el("div", nice[m] || m), el("div", "kinds it practises", "soft small"))
-    for (const a of kinds) {
-      const rs = newest(m, a), v = rs.length ? 100 * mean(rs.map(r => r.practised.right)) : 0, b = el("div", undefined, "bar"), i = el("i")
+    const row = el("div", undefined, "duel"), who = el("div"), bars = el("div"), start = newest(m, "base")[0], from = start && score(start, pick.exam)
+    who.append(el("div", nice[m] || m), el("div", exams[pick.exam], "soft small"))
+    for (const a of Object.keys(arms)) {
+      const rs = newest(m, a).filter(r => score(r, pick.exam) !== undefined), v = rs.length ? mean(rs.map(r => score(r, pick.exam))) : 0, b = el("div", undefined, "bar"), i = el("i")
       i.style.cssText = `background:var(${tint[a]});width:${v * .5}%`
-      b.append(i, el("span", rs.length ? `${arms[a]}: ${v.toFixed(1)}%${a === "base" ? "" : ` (${start ? signed(v - 100 * start.practised.right) + ", " : ""}${rs[0].round < s.rounds ? `round ${rs[0].round} of ${s.rounds}` : rs.length > 1 ? `${rs.length} seeds` : "finished"})`}` : `${arms[a]}: no exam yet`)); bars.append(b)
+      b.append(i, el("span", rs.length ? `${arms[a]}: ${v.toFixed(1)}%${a === "base" ? "" : ` (${start ? signed(v - from) + ", " : ""}${rs[0].round < s.rounds ? `round ${rs[0].round} of ${s.rounds}` : rs.length > 1 ? `${rs.length} seeds` : "finished"})`}` : `${arms[a]}: no score yet`)); bars.append(b)
     }
     row.append(who, bars); return row }))
-  const full = models.filter(m => newest(m, "base").length && s.arms.every(a => newest(m, a).some(r => r.round === s.rounds)))
-  const share = (r, g) => 100 * r.groups[g][0] / r.groups[g][1], gain = (g, a) => mean(full.map(m => mean(newest(m, a).map(r => share(r, g))) - share(newest(m, "base")[0], g)))
-  table("studywhere", ["Kinds of puzzle", "Lean", "Arithmetic", "Neither"], full.length ? [["lean only", "Only Lean can check most of it (fractions, bits, equations, dates)"], ["both", "Both can check it (other arithmetic)"], ["neither", "Neither can (logic, mazes, words)"]].map(([g, t]) => [[t, "l"], ...s.arms.map(a => signed(gain(g, a)))]) : [[["Shown once a model has finished all three versions", "l soft"], "–", "–", "–"]])
-  table("studyall", ["Model", "Version", "Seed", "Round", "Practised", "Never practised", "GSM8K", "False step in working", "Lessons", "From checking", "Minutes"], [...all].reverse().map(r => [[nice[r.model] || r.model, "l"], [arms[r.arm], "l"], r.seed || "–", r.round, pct(r.practised.right, 1), pct((r.guard.right * r.guard.n + r.unseen.right * r.unseen.n) / (r.guard.n + r.unseen.n), 1), pct(r.gsm8k?.right, 1), pct(r.practised.false_step, 1), r.pairs, r.pairs === undefined ? "–" : r.from_correction + r.from_steps, r.minutes]))
+
+  const full = real && !complete ? [] : models.filter(m => newest(m, "base").length && s.arms.every(a => newest(m, a).some(r => r.round === s.rounds)))
+  const share = (r, ...gs) => 100 * gs.reduce((t, g) => t + r.groups[g][0], 0) / gs.reduce((t, g) => t + r.groups[g][1], 0), gain = (a, ...gs) => mean(full.map(m => mean(newest(m, a).map(r => share(r, ...gs))) - share(newest(m, "base")[0], ...gs)))
+  table("studywhere", ["Kinds of puzzle", ...s.arms.map(a => arms[a])], full.length ? [["lean only", "Only Lean can check most of it (fractions, bits, equations, dates)"], ["both", "Both can check it (other arithmetic)"], ["neither", "Neither can (logic, mazes, words)"]].map(([g, t]) => [[t, "l"], ...s.arms.map(a => signed(gain(a, g)))]) : [[[real ? "Shown when every deciding run is in" : "Shown once a model has finished all three versions", "l soft"], "–", "–", "–"]])
+  // The two comparisons that findings.py calls P1 and P2
+  const one = full.length && gain("lean", "lean only", "both") - gain("none", "lean only", "both") - gain("lean", "neither") + gain("none", "neither"), two = full.length && gain("lean", "lean only") - gain("sums", "lean only") - gain("lean", "both") + gain("sums", "both")
+  $("studysays").textContent = full.length ? `The study's two predictions both need a clear plus. Lean helps more where steps can be checked: ${signed(one)} points. Lean beats arithmetic where only Lean can see the mistake: ${signed(two)} points. ${real ? "Whether that is more than chance is worked out separately." : "In the pilot, neither passed the test for chance."}` : ""
+
+  const list = models.map(m => [m, nice[m] || m])
+  options("curvemodel", list); options("allmodel", list); options("allarm", Object.entries(arms))
+  const m = $("curvemodel").value, line = a => [0, ...Array(s.rounds).keys()].map((_, n) => { const v = of(m, n ? a : "base").filter(r => r.round === n).map(r => score(r, pick.exam)).filter(x => x !== undefined); return v.length ? [n, mean(v)] : null }).filter(Boolean)
+  chart("curve", s.arms.map(a => ({name: arms[a], color: `var(${tint[a]})`, points: line(a)})).filter(x => x.points.length), {at: n => n ? `after round ${n}` : "before training", fmt: v => v.toFixed(1) + "%"})
+
+  const heads = ["Model", "Version", "Seed", "Round", "Practised", "Never practised", "GSM8K", "False step in working", "Lessons", "From checking", "Minutes"]
+  const shown = [...all].reverse().filter(r => (!pick.model || r.model === pick.model) && (!pick.arm || r.arm === pick.arm)), f = v => v === undefined ? "–" : v.toFixed(1) + "%"
+  const rows = shown.map(r => [nice[r.model] || r.model, arms[r.arm], r.seed || "–", r.round, f(score(r, "practised")), f(score(r, "never")), f(score(r, "gsm8k")), pct(r.practised.false_step, 1), r.pairs ?? "–", r.pairs === undefined ? "–" : r.from_correction + r.from_steps, r.minutes ?? "–"])
+  if ($("exams").open) table("studyall", heads, rows.map(([a, b, ...c]) => [[a, "l"], [b, "l"], ...c]))
+  csv = () => [heads, ...rows].map(r => r.map(x => `"${String(x).replace("–", "")}"`).join(",")).join("\r\n")
 }
+let csv
+const again = () => latest && drawStudy(latest.study, latest.where === "PC" ? latest.live : {})
+for (const b of document.querySelectorAll("[data-runs],[data-exam]")) b.onclick = () => { b.dataset.runs ? pick.runs = b.dataset.runs : pick.exam = b.dataset.exam; again() }
+$("curvemodel").onchange = $("exams").ontoggle = again
+$("allmodel").onchange = e => { pick.model = e.target.value; again() }
+$("allarm").onchange = e => { pick.arm = e.target.value; again() }
+$("csv").onclick = () => { const a = el("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + csv()], {type: "text/csv"})); a.download = "pocket-study.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000) }
 
 const names = {"granite-4.0-1b-round-20": "Granite 1B, trained", "granite-4.0-1b": "Granite 1B, original", "gemma-4-E2B-it": "Gemma 4 E2B", "LFM3-1.7B-QAD": "LFM3 1.7B",
   "MiniCPM5-2B": "MiniCPM5 2B", "Qwen3.5-0.8B": "Qwen3.5 0.8B", "Qwen3.5-2B": "Qwen3.5 2B", "Ministral-3-3B-Instruct-2512": "Ministral 3 3B"}

@@ -26,7 +26,7 @@ Granite 4.0 1B, after 20 rounds on the PC. The model never saw any of these puzz
 
 **When does checking a small model's steps help it learn, and when doesn't it?** Several small models are each trained three times from the same start, on the same puzzles and with the same limit on lessons: once with every exact step checked and the verdict proved by Lean, once with only plain sums checked by code, and once with only the final answer marked. If checking is what helps, it should help most on puzzles whose steps can be checked.
 
-The predictions and the analysis were fixed before the first run. Nothing is accepted, rejected or left out by its score. Seed 1 is a pilot, and seeds 2 to 4 decide. The pilot is done for all seven models and seeds 2 to 4 have been running since 2 January 2027, so there is no result yet. The [dashboard](https://pocket.giridharkannan.com) shows every exam.
+The predictions and the analysis were fixed before the first run. Nothing is accepted, rejected or left out by its score. Seed 1 is a pilot, and seeds 2 to 4 decide. The pilot is done for all seven models and seeds 2 to 4 have been running since 2 January 2027, so there is no result yet. The [dashboard](https://pocket.giridharkannan.com) shows every run and every exam, keeps the pilot apart from the deciding seeds, and lets you download the scores. Averages over the deciding seeds appear there only when all 63 runs are in.
 
 ### The pilot
 
