@@ -30,6 +30,8 @@ The predictions and the analysis were fixed before the first run. Nothing is acc
 
 In the pilot, checking did not help. On the practised puzzles the Lean version ended 2.2 points below the one where only the answer was marked, and the sums version 2.9 below. Neither prediction held. It is one run of each, and how much a run differs from the next is not known yet.
 
+The full plan will be published with the paper or before. Until then this is its SHA-256, put here before the first run of seeds 2 to 4, so that anyone can check later that it was not changed: `105db84d7a772c8607e5b313070731c51023fb85a341fde7ccf33a6aaee5a2d1`
+
 [study.py](study.py) runs it and [findings.py](findings.py) prints every planned comparison.
 
 ## Test your own models
