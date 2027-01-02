@@ -26,9 +26,34 @@ Granite 4.0 1B, after 20 rounds on the PC. The model never saw any of these puzz
 
 **When does checking a small model's steps help it learn, and when doesn't it?** Several small models are each trained three times from the same start, on the same puzzles and with the same limit on lessons: once with every exact step checked and the verdict proved by Lean, once with only plain sums checked by code, and once with only the final answer marked. If checking is what helps, it should help most on puzzles whose steps can be checked.
 
-The predictions and the analysis were fixed before the first run. Nothing is accepted, rejected or left out by its score. Seed 1 is a pilot, and seeds 2 to 4 decide. The pilot is done for all seven models and seeds 2 to 4 have not started, so there is no result yet. The [dashboard](https://pocket.giridharkannan.com) shows every exam.
+The predictions and the analysis were fixed before the first run. Nothing is accepted, rejected or left out by its score. Seed 1 is a pilot, and seeds 2 to 4 decide. The pilot is done for all seven models and seeds 2 to 4 have been running since 2 January 2027, so there is no result yet. The [dashboard](https://pocket.giridharkannan.com) shows every exam.
 
-In the pilot, checking did not help. On the practised puzzles the Lean version ended 2.2 points below the one where only the answer was marked, and the sums version 2.9 below. Neither prediction held. It is one run of each, and how much a run differs from the next is not known yet.
+### The pilot
+
+**Checking the steps did not help.** All three versions got better at the puzzles they practised, and marking only the answer did best on average.
+
+| Practised puzzles, % right | Before | Lean | Sums | Answer only |
+|---|---|---|---|---|
+| Granite 4.0 1B | 33.8 | 41.7 | 39.1 | 44.0 |
+| MiniCPM5 2B | 37.6 | 45.7 | 44.9 | 47.3 |
+| Qwen3.5 2B | 35.5 | 47.5 | 47.3 | 47.3 |
+| Qwen3.5 0.8B | 24.3 | 32.2 | 32.0 | 36.5 |
+| LFM3 1.7B | 27.1 | 39.9 | 38.6 | 44.0 |
+| Gemma 4 E2B | 37.9 | 42.1 | 45.1 | 45.3 |
+| Ministral 3 3B | 40.8 | 43.6 | 41.5 | 44.1 |
+
+| Average gap, in points | Lean against answer only | Sums against answer only | Lean against sums |
+|---|---|---|---|
+| Practised puzzles | -2.2 | -2.9 | +0.6 |
+| Kinds never practised | +0.2 | -2.9 | +3.1 |
+| School maths (GSM8K) | -1.2 | -1.5 | +0.2 |
+
+- **Prediction 1, Lean helps more where steps can be checked:** it came out the other way, at -1.5 points (-3.0 to -0.1). Much of that is one model, Qwen3.5 0.8B.
+- **Prediction 2, Lean beats sums where only Lean can see the mistake:** +2.1 points (-0.3 to +4.7), which could be chance.
+
+Neither holds after correcting for two tests, and a pilot decides nothing. It is one run of each version, so the ranges do not show how much a run differs from the next. Answers stop at 400 tokens, and before training every model but Granite left 17 to 65% of the practised ones unfinished, so part of a gain may be shorter answers.
+
+### The plan
 
 The full plan will be published with the paper or before. Until then this is its SHA-256, put here before the first run of seeds 2 to 4, so that anyone can check later that it was not changed: `105db84d7a772c8607e5b313070731c51023fb85a341fde7ccf33a6aaee5a2d1`
 
